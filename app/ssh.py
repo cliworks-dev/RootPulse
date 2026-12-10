@@ -67,23 +67,30 @@ async def _read_until(proc, pattern: re.Pattern, timeout: float) -> str:
 
 async def run_as_root(dev: dict, command: str, emit, set_waiting, inputs: asyncio.Queue,
                       timeout: float = 7200) -> tuple[int, str | None]:
-    """Returns (exit_code, host_key_to_store_or_None)."""
+    """Returns (exit_code, host_key_to_store_or_None).
+
+    Without dev["username"] the device allows direct root SSH: log in as root_username, no su step.
+    """
     secrets = [dev["password"], dev["root_password"]]
+    direct = not dev["username"]
+    login_user, login_pw = ((dev["root_username"], dev["root_password"]) if direct
+                            else (dev["username"], dev["password"]))
     known_hosts = None
     if dev.get("host_key"):
         known_hosts = ([asyncssh.import_public_key(dev["host_key"])], [], [])
 
-    emit("sys", f"Verbinde mit {dev['username']}@{dev['host']}:{dev['port']} …")
+    emit("sys", f"Verbinde mit {login_user}@{dev['host']}:{dev['port']}{' (direkt als root)' if direct else ''} …")
     try:
         conn = await asyncio.wait_for(asyncssh.connect(
-            dev["host"], port=dev["port"], username=dev["username"], password=dev["password"],
+            dev["host"], port=dev["port"], username=login_user, password=login_pw,
             known_hosts=known_hosts, client_keys=None, agent_path=None,
         ), CONNECT_TIMEOUT)
     except asyncssh.HostKeyNotVerifiable:
         raise SSHError("Host-Key stimmt NICHT mit dem gespeicherten Key überein – möglicher MITM! "
                        "Wenn das Gerät neu installiert wurde: Host-Key in den Geräte-Details zurücksetzen.")
     except asyncssh.PermissionDenied:
-        raise SSHError("SSH-Login abgelehnt (Benutzername/Passwort prüfen).")
+        raise SSHError("SSH-Login abgelehnt (Benutzername/Passwort prüfen"
+                       + (", ist Root-Login per SSH erlaubt?)." if direct else ")."))
     except asyncio.TimeoutError:
         raise SSHError("Zeitüberschreitung beim Verbindungsaufbau.")
 
@@ -93,15 +100,18 @@ async def run_as_root(dev: dict, command: str, emit, set_waiting, inputs: asynci
 
     async with conn:
         root = dev["root_username"]
-        emit("cmd", f"su - {root}")
-        proc = await conn.create_process(f"su - {shlex.quote(root)}", term_type="dumb",
-                                         term_size=(160, 48), encoding="utf-8", errors="replace")
-        try:
-            await _read_until(proc, _PW_PROMPT_RE, SU_TIMEOUT)
-        except asyncio.TimeoutError:
-            raise SSHError("su hat nicht nach einem Passwort gefragt.")
-        proc.stdin.write(dev["root_password"] + "\n")
-        emit("in", "***")
+        pty = {"term_type": "dumb", "term_size": (160, 48), "encoding": "utf-8", "errors": "replace"}
+        if direct:
+            proc = await conn.create_process(**pty)  # interactive login shell, already root
+        else:
+            emit("cmd", f"su - {root}")
+            proc = await conn.create_process(f"su - {shlex.quote(root)}", **pty)
+            try:
+                await _read_until(proc, _PW_PROMPT_RE, SU_TIMEOUT)
+            except asyncio.TimeoutError:
+                raise SSHError("su hat nicht nach einem Passwort gefragt.")
+            proc.stdin.write(dev["root_password"] + "\n")
+            emit("in", "***")
 
         # Some su/PAM versions flush typeahead after the password, so retry the init line
         # until the shell answers. The marker is split by "" so the echoed command never matches.
@@ -117,9 +127,9 @@ async def run_as_root(dev: dict, command: str, emit, set_waiting, inputs: asynci
                 break
             except asyncio.TimeoutError:
                 if loop.time() > su_deadline:
-                    raise SSHError("su fehlgeschlagen (keine Root-Shell).")
+                    raise SSHError(f"{'Root-Shell' if direct else 'su'} antwortet nicht (keine Root-Shell).")
             except SSHError as e:
-                raise SSHError(f"su fehlgeschlagen – Root-Passwort korrekt? ({mask(str(e), secrets)})")
+                raise SSHError(f"{'Root-Shell beendet' if direct else 'su fehlgeschlagen – Root-Passwort korrekt?'} ({mask(str(e), secrets)})")
         emit("sys", f"Root-Shell als {root} geöffnet.")
 
         emit("cmd", command)

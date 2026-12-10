@@ -109,7 +109,8 @@ async def _run(aid: int, dev: dict, kind: str, command: str, queue: asyncio.Queu
     try:
         creds = {
             "host": dev["host"], "port": dev["port"], "host_key": dev["host_key"],
-            "username": dev["username"], "password": crypto.decrypt(dev["password_enc"]),
+            "username": dev["username"],
+            "password": crypto.decrypt(dev["password_enc"]) if dev["password_enc"] else "",
             "root_username": dev["root_username"], "root_password": crypto.decrypt(dev["root_password_enc"]),
         }
         code, new_key = await ssh.run_as_root(

@@ -1,0 +1,77 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+RootPulse is a Linux MDM for Debian/Ubuntu hosts, managed over SSH. It is a single FastAPI process with a server-rendered UI (Jinja2 + Tailwind + vanilla JS) and SQLite, shipped as one Docker image. The UI text and log messages are in German.
+
+## Commands
+
+```bash
+# Tests: plain asserts, runnable without pytest
+python tests/test_ssh_parse.py
+pytest tests/test_ssh_parse.py::test_split_marker      # single test, if pytest is installed
+
+# Run locally (ROOTPULSE_SECRET is required at import time, min. 16 chars)
+ROOTPULSE_SECRET=devsecret1234567890 ROOTPULSE_DB=./dev.db ROOTPULSE_ADMIN_PASSWORD=adminadmin \
+  uvicorn app.main:app --reload
+
+# CSS: Tailwind v4 standalone CLI. The Docker build does this itself. Locally, app.css and the
+# Inter font are gitignored, so you must build them before the UI looks right.
+tailwindcss -i app/static/input.css -o app/static/app.css --minify
+
+# Docker dev: docker-compose.override.yml is auto-merged; it builds locally and adds a Debian test host
+docker compose --profile test up -d --build   # test host: "testdevice", admin/admin, root/rootpw
+
+# Release: a tag triggers .github/workflows/release.yml
+# (tests → multi-arch image to ghcr.io/cliworks-dev/rootpulse:<ver>+latest → GitHub release)
+git tag vX.Y.Z && git push origin vX.Y.Z
+```
+
+There is no linter configured.
+
+## Architecture
+
+**Single event loop, single SQLite connection.** `app/db.py` opens one module-level connection with `check_same_thread=False`. This is safe only because every route and dependency is `async def`, so nothing runs in the threadpool. Keep new routes and dependencies async, or move DB access off this connection.
+
+**Root execution flow (`app/ssh.py`, `run_as_root`).** The steps are:
+1. Connect with asyncssh as the normal user. If the device has no `username` (stored as `''`, with `password_enc=''`), connect directly as `root_username`/`root_password`, open an interactive PTY shell and skip steps 2–3.
+2. Exec `su - <root_user>` with a PTY.
+3. Wait for the password prompt and send the root password.
+4. Send an init line (`stty -echo`, empty `PS1`, `DEBIAN_FRONTEND=readline`) and wait for the `__RP_READY_n__` marker. This is retried because some PAM versions flush typeahead.
+5. Run the command as `bash -c '<cmd>'; echo "__RP_""END_$?__"`.
+
+The markers are split by `""` so the echoed input never matches the real output. `split_marker` holds back partial markers across chunks.
+
+**Prompt detection.** If there is no output for `IDLE_SECONDS` and the last line is unterminated, `set_waiting(True)` fires. This is a heuristic: silent progress lines can trigger it briefly. Answers from the UI arrive through an `asyncio.Queue` and are written to the PTY.
+
+**Secrets.** Device passwords are Fernet-encrypted in the DB (`app/crypto.py`; the key is derived from `ROOTPULSE_SECRET`). They must never reach the log:
+- `su` input is logged as `***`.
+- All output passes through `mask()`.
+
+**Host keys.** Host keys use trust-on-first-use. `devices.host_key` stores the OpenSSH public key, and later connects pass it as asyncssh `known_hosts`. A mismatch is a hard failure.
+
+**Jobs and live events (`app/jobs.py`).**
+- `start()` inserts an `actions` row and spawns `_run()` as an asyncio task.
+- `running` maps action_id → (task, input queue). It lives in memory only; on startup, `main.lifespan` marks leftover running actions as `interrupted`.
+- Every log line goes through `log()`. That writes to `action_log` (the audit log of commands, output, user inputs and system messages) and broadcasts to WebSocket clients.
+- Status events go to all clients; they drive the sidebar "waiting" badge, pills and toasts. Log events go only to clients subscribed to that action (`/ws?action=ID`).
+- On connect the WS handler registers the client before reading the backlog, then drops queued events with `id <= last` to avoid gaps or duplicates.
+
+**Inventory.** `app/inventory.py` holds a shell script that prints `==section==` headers plus a parser. The parsed facts are stored as JSON in `devices.facts_json`. A successful `upgrade` automatically queues an `inventory` action.
+
+**Audit log survives device deletion.** `actions` stores `device_name` and `username` as text, and `device_id` is `ON DELETE SET NULL`.
+
+**Self-update (`app/updater.py` + `app/selfupdate.py`).** This requires `/var/run/docker.sock` mounted into the container, and the container runs as root for that reason.
+1. `updater.check()` polls GitHub `releases/latest`; a private repo needs `ROOTPULSE_GITHUB_TOKEN`.
+2. `apply()` inspects its own container via `socket.gethostname()` and pulls the new image (with `X-Registry-Auth` for ghcr.io).
+3. It starts a `rootpulse-updater` helper container from the *new* image, running `python -m app.selfupdate <old-id>`.
+4. The helper stops, renames and recreates the container with the same config. It strips env, labels and CMD values that came from the old image, so the new `ROOTPULSE_VERSION` takes effect. If the new container is not running after 10 s, it rolls back.
+
+This deliberately avoids `docker compose`, because Portainer web-editor stacks have no compose files on the host. The helper container is kept after it exits so `/system` can show its logs. The version shown in the UI comes from the `VERSION` build arg → `ROOTPULSE_VERSION`.
+
+**Frontend.**
+- Templates share macros from `templates/_ui.html`: inline Lucide icons, `pill`, `modal`, `device_form`.
+- `static/app.js` handles theme, toasts, `<dialog>` modals, `data-confirm` forms (custom dialog, never native `confirm()`), bulk selection, the WebSocket, and the terminal renderer (handles `\r` and ANSI SGR colors).
+- Tailwind scans the templates and `app.js` (`@source` in `input.css`), so class names built in JS must appear as literal strings there.
+- Times are rendered client-side from `<time data-ts>`.
+- CSRF protection relies on the `SameSite=Strict` session cookie plus POST-only mutations; the WebSocket also checks Origin.

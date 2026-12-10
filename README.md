@@ -1,7 +1,8 @@
 # RootPulse – Linux-MDM über SSH
 
 Zentrale Verwaltung von Debian/Ubuntu-Geräten: Updates anstoßen, Versionen & Gerätedetails einsehen,
-eigene Befehle als root ausführen. Alles läuft über SSH (Login als normaler User → `su -` auf root in einer PTY).
+eigene Befehle als root ausführen. Alles läuft über SSH: Login als normaler User → `su -` auf root in einer PTY,
+oder – wenn beim Gerät kein SSH-Benutzer eingetragen ist – direkt als root (sofern das Gerät Root-Login erlaubt).
 Jeder Befehl und jede Ausgabe landet im **Aktionslog**; stellt ein Gerät eine Rückfrage (z.B. dpkg-Conffile-Konflikt),
 wird die Aktion als **„Wartet auf Eingabe“** markiert und kann im Web-UI beantwortet werden.
 
