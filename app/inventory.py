@@ -1,5 +1,20 @@
 """Shell snippet that collects device facts, and its parser."""
+import base64
+import hashlib
 import re
+import shlex
+import time
+
+# Run a command as a user without PAM, so locked/expired accounts work too. File work in home directories
+# runs as the owner, so root never follows a symlink planted there (e.g. authorized_keys -> /etc/shadow).
+_ASU = r"""asu() { _u=$1; shift; setpriv --reuid="$(id -u "$_u")" --regid="$(id -g "$_u")" --init-groups -- "$@"; }"""
+# Local accounts: root plus uid >= 1000 (not nobody). Only the first char of the password hash leaves the host.
+ACCOUNTS = _ASU + r"""
+awk -F: '$3==0 || ($3>=1000 && $3!=65534) {print $1":"$3":"$6":"$7}' /etc/passwd | while IFS=: read -r u uid h sh; do
+  pw=$(awk -F: -v u="$u" '$1==u {print substr($2,1,1)":"$8}' /etc/shadow 2>/dev/null)
+  printf 'u\t%s\t%s\t%s\t%s\t%s\t%s\n' "$u" "$uid" "$h" "$sh" "$pw" "$(id -nG "$u" 2>/dev/null)"
+  asu "$u" cat "$h/.ssh/authorized_keys" 2>/dev/null | grep -v '^[[:space:]]*\(#\|$\)' | sed 's/^/k\t/'
+done"""
 
 SCRIPT = r"""
 echo "==os=="; cat /etc/os-release 2>/dev/null
@@ -14,6 +29,8 @@ echo "==disk=="; df -B1 --output=size,avail / 2>/dev/null | tail -1
 echo "==ip=="; ip -brief addr 2>/dev/null | grep -v '^lo '
 echo "==services=="; systemctl list-units --type=service --all --no-legend --plain --no-pager 2>/dev/null
 echo "==service_files=="; systemctl list-unit-files --type=service --no-legend --no-pager 2>/dev/null
+echo "==accounts=="
+""" + ACCOUNTS + r"""
 if command -v apt-get >/dev/null 2>&1; then
 echo "==installed=="; dpkg-query -W -f '${Package}\t${Version}\t${Architecture}\t${Installed-Size}\t${binary:Summary}\n' 2>/dev/null
 echo "==upgradable=="; apt-get -s -o Debug::NoLocking=1 dist-upgrade 2>/dev/null | grep '^Inst '
@@ -150,6 +167,109 @@ def _services(units, files) -> list | None:
     return sorted(services.values(), key=lambda s: s["name"])
 
 
+USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+KEY_TYPE_RE = re.compile(r"^(ssh-(rsa|dss|ed25519)|ecdsa-sha2-nistp(256|384|521)|"
+                         r"sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)$")
+BLOB_RE = re.compile(r"^[A-Za-z0-9+/]{40,}={0,2}$")
+ACCOUNT_OPS = {"add": "Benutzer anlegen", "delete": "Benutzer löschen", "lock": "Benutzer sperren",
+               "unlock": "Benutzer entsperren", "sudo": "Admin-Rechte geben", "nosudo": "Admin-Rechte entziehen",
+               "addkey": "SSH-Schlüssel hinzufügen", "delkey": "SSH-Schlüssel entfernen"}
+_ADMIN_GROUP = 'g=sudo; getent group sudo >/dev/null || g=wheel; '
+_NOT_ROOT = 'if [ "$(id -u {u})" = 0 ]; then echo "root kann nicht gesperrt oder gelöscht werden."; exit 1; fi; '
+# $1 home, $2 key blob, $3 key line; runs as the account owner via asu.
+_ADDKEY = ('h=$(getent passwd {u} | cut -d: -f6); [ -d "$h" ] || {{ echo "Kein Home-Verzeichnis."; exit 1; }}; '
+           "asu {u} sh -c 'umask 077; mkdir -p \"$1/.ssh\" && f=\"$1/.ssh/authorized_keys\" && "
+           "if grep -qF -- \"$2\" \"$f\" 2>/dev/null; then echo \"Schlüssel ist schon eingetragen.\"; else "
+           "{{ [ -s \"$f\" ] && [ -n \"$(tail -c1 \"$f\")\" ] && echo >> \"$f\"; true; }} && "
+           "printf \"%s\\n\" \"$3\" >> \"$f\" && echo \"Schlüssel eingetragen.\"; fi' sh \"$h\" {blob} {key} && "
+           '{{ command -v restorecon >/dev/null && restorecon -R "$h/.ssh" 2>/dev/null; true; }}')
+_DELKEY = ('h=$(getent passwd {u} | cut -d: -f6); '
+           "asu {u} sh -c 'f=\"$1/.ssh/authorized_keys\"; grep -qF -- \"$2\" \"$f\" 2>/dev/null || "
+           "{{ echo \"Schlüssel nicht gefunden.\"; exit 1; }}; {{ grep -vF -- \"$2\" \"$f\" || true; }} > \"$f.rp-tmp\" && "
+           "cat \"$f.rp-tmp\" > \"$f\" && rm -f \"$f.rp-tmp\" && echo \"Schlüssel entfernt.\"' sh \"$h\" {blob}")
+
+
+def parse_key(line: str) -> dict | None:
+    """authorized_keys line -> {type, blob, comment, options, fp}; options are only kept for display."""
+    t = line.split()
+    for i in range(len(t) - 1):
+        if KEY_TYPE_RE.match(t[i]) and BLOB_RE.match(t[i + 1]):
+            try:
+                raw = base64.b64decode(t[i + 1], validate=True)
+            except ValueError:
+                return None
+            fp = base64.b64encode(hashlib.sha256(raw).digest()).decode().rstrip("=")
+            return {"type": t[i], "blob": t[i + 1], "comment": " ".join(t[i + 2:]), "options": " ".join(t[:i]),
+                    "fp": "SHA256:" + fp}
+    return None
+
+
+def key_line(text: str) -> str | None:
+    """Validate a pasted public key (no options, one line) and normalize it, or None."""
+    text = text.strip()
+    k = parse_key(text) if "\n" not in text and "\r" not in text else None
+    if not k or k["options"] or not text.startswith(k["type"]) or not k["comment"].isprintable():
+        return None
+    raw = base64.b64decode(k["blob"])
+    if raw[4:4 + int.from_bytes(raw[:4], "big")].decode(errors="replace") != k["type"]:
+        return None  # blob does not belong to the stated key type
+    return " ".join(filter(None, (k["type"], k["blob"], k["comment"])))
+
+
+def account_command(spec: str) -> str | None:
+    """'<op> <user> [arg]' -> shell command, or None if invalid. Fixed operations on a validated user name, every
+    value shell-quoted, so action.accounts never allows arbitrary commands. Ends with the account list for
+    account_state()."""
+    op, _, rest = spec.strip().partition(" ")
+    user, _, arg = rest.strip().partition(" ")
+    arg = arg.strip()
+    if op not in ACCOUNT_OPS or not USER_RE.match(user):
+        return None
+    u = shlex.quote(user)
+    key = key_line(arg) if op in ("add", "addkey") and arg else None
+    if (op == "addkey" or (op == "add" and arg)) and not key:
+        return None
+    if op == "delkey" and not BLOB_RE.match(arg):
+        return None
+    addkey = _ADDKEY.format(u=u, blob=shlex.quote(key.split()[1]), key=shlex.quote(key)) if key else ""
+    cmd = {
+        "add": f"useradd -m -s /bin/bash {u} && echo 'Benutzer angelegt (ohne Passwort, Anmeldung per SSH-Schlüssel).'"
+               + (f" && {addkey}" if key else ""),
+        "delete": _NOT_ROOT.format(u=u) + f"userdel {u} && echo 'Benutzer gelöscht, das Home-Verzeichnis bleibt erhalten.'",
+        "lock": _NOT_ROOT.format(u=u) + f"usermod -L -e 1 {u} && echo 'Gesperrt (auch für SSH-Schlüssel).'",
+        "unlock": f"usermod -e '' {u} && {{ usermod -U {u} 2>/dev/null; echo 'Entsperrt.'; }}",
+        "sudo": _ADMIN_GROUP + f'gpasswd -a {u} "$g"',
+        "nosudo": _ADMIN_GROUP + f'gpasswd -d {u} "$g"',
+        "addkey": addkey,
+        "delkey": _DELKEY.format(u=u, blob=shlex.quote(arg)),
+    }[op]
+    return f"# {ACCOUNT_OPS[op]}: {user}\n{_ASU}\n( {cmd} ); rc=$?\necho ==acct==\n{ACCOUNTS}\nexit $rc"
+
+
+def _accounts(lines) -> list:
+    accounts = []
+    for line in lines:
+        t = line.split("\t")
+        if t[0] == "u" and len(t) >= 5:
+            t += [""] * (7 - len(t))
+            pw, _, expire = t[5].partition(":")
+            groups = t[6].split()
+            accounts.append({"name": t[1], "uid": int(t[2]) if t[2].isdigit() else None, "home": t[3], "shell": t[4],
+                             "password": "none" if pw in ("", "*") else "locked" if pw == "!" else "set",
+                             "locked": expire.isdigit() and int(expire) * 86400 <= time.time(),
+                             "admin": bool({"sudo", "wheel"} & set(groups)), "groups": groups, "keys": []})
+        elif t[0] == "k" and accounts and (k := parse_key(line[2:])):
+            accounts[-1]["keys"].append(k)
+    return accounts
+
+
+def account_state(output: str) -> list | None:
+    """Parse the account list that account_command() prints last."""
+    lines = output.replace("\r", "").split("\n")
+    idx = [i for i, l in enumerate(lines) if l.strip() == "==acct=="]
+    return _accounts([l.strip() for l in lines[idx[-1] + 1:] if l.strip()]) if idx else None
+
+
 def _int(lines, idx=0):
     try:
         return int(lines[0].split()[idx])
@@ -233,6 +353,7 @@ def parse(text: str) -> dict:
         "installed": installed,
         "services": (services := _services(sections.get("services", []), sections.get("service_files", []))),
         "services_failed": sum(s["active"] == "failed" for s in services) if services is not None else None,
+        "accounts": _accounts(sections["accounts"]) if "accounts" in sections else None,
         "pkg_manager": "dnf" if "rpm_updates" in sections else "apt" if "upgradable" in sections else None,
         "upgradable": upgradable or [],
         "updates": len(upgradable) if upgradable is not None else None,

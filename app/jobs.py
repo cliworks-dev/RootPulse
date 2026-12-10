@@ -18,6 +18,7 @@ COMMANDS = {
                                   "else dnf -y upgrade --refresh; fi"),
     "reboot": ("Neustart", "nohup sh -c 'sleep 2; systemctl reboot' >/dev/null 2>&1 &"),
     "service": ("Dienst", None),
+    "account": ("Benutzerverwaltung", None),
     "custom": ("Eigener Befehl", None),
     "template": ("Vorlage", None),
 }
@@ -122,16 +123,20 @@ def cancel(action_id: int, username: str) -> bool:
     return True
 
 
+def patch_facts(device_id: int, changes: dict):
+    """Overwrite some keys of the stored facts after a targeted action, without a full inventory."""
+    row = db.q1("SELECT facts_json FROM devices WHERE id=?", device_id)
+    if row:
+        db.x("UPDATE devices SET facts_json=? WHERE id=?", json.dumps({**json.loads(row[0] or "{}"), **changes}), device_id)
+
+
 def update_service(device_id: int, svc: dict):
-    """Refresh one service in the stored facts after a service action, without a full inventory."""
     row = db.q1("SELECT facts_json FROM devices WHERE id=?", device_id)
     if not row:
         return
-    facts = json.loads(row[0] or "{}")
-    services = [s for s in facts.get("services") or [] if s["name"] != svc["name"]] + [svc]
-    facts["services"] = sorted(services, key=lambda s: s["name"])
-    facts["services_failed"] = sum(s["active"] == "failed" for s in services)
-    db.x("UPDATE devices SET facts_json=? WHERE id=?", json.dumps(facts), device_id)
+    services = [s for s in json.loads(row[0] or "{}").get("services") or [] if s["name"] != svc["name"]] + [svc]
+    patch_facts(device_id, {"services": sorted(services, key=lambda s: s["name"]),
+                            "services_failed": sum(s["active"] == "failed" for s in services)})
 
 
 async def _run(aid: int, dev: dict, kind: str, command: str, queue: asyncio.Queue):
@@ -176,6 +181,8 @@ async def _run(aid: int, dev: dict, kind: str, command: str, queue: asyncio.Queu
         set_status(aid, "success" if code == 0 else "failed", code)
         if kind == "service" and (svc := inventory.service_state("".join(output))):
             update_service(dev["id"], svc)
+        if kind == "account" and (accounts := inventory.account_state("".join(output))) is not None:
+            patch_facts(dev["id"], {"accounts": accounts})
         if kind == "upgrade" and code == 0 and db.q1("SELECT 1 FROM devices WHERE id=?", dev["id"]):
             start(dev["id"], "inventory", None, "system")
     except asyncio.CancelledError:

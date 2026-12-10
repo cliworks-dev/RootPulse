@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ldap3  # noqa: E402
 from cryptography import x509  # noqa: E402
 
-from app import crypto, db, ldap_auth, rbac  # noqa: E402
+from app import inventory, crypto, db, ldap_auth, rbac  # noqa: E402
 
 db.init()
 
@@ -275,6 +275,23 @@ def test_templates_and_services():
             assert len(started) == n, "other device, missing placeholder, custom command and bad unit must be refused"
             c.post("/actions", data={"device_ids": mine, "kind": "service", "command": "restart nginx.service"})
             assert started[-1][1] == "service" and started[-1][2].startswith("systemctl restart nginx.service;")
+            c.post("/actions", data={"device_ids": mine, "kind": "account", "command": "lock alice"})
+            assert len(started) == n + 1, "op has no action.accounts"
+            db.x("UPDATE roles SET permissions=? WHERE id=?", json.dumps(["action.service", "action.accounts", key]), role[0])
+            pub = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
+            jobs.patch_facts(mine, {"accounts": inventory.account_state(
+                f"==acct==\nu\troot\t0\t/root\t/bin/bash\t$:\troot\nk\t{pub} root@x\n"
+                "u\talice\t1000\t/home/alice\t/bin/bash\t!:1\talice sudo")})
+            c.post("/actions", data={"device_ids": mine, "kind": "account", "acct_op": "add", "acct_user": "bob",
+                                     "acct_arg": f"{pub} bob@pc\n"})
+            assert started[-1][1] == "account" and "useradd -m -s /bin/bash bob" in started[-1][2]
+            c.post("/actions", data={"device_ids": mine, "kind": "account", "acct_op": "addkey", "acct_user": "alice",
+                                     "acct_arg": "ssh-ed25519 AAAA; id"})
+            c.post("/actions", data={"device_ids": other, "kind": "account", "command": "lock alice"})
+            assert started[-1][1] == "account" and "bob" in started[-1][2], "bad key and other device must be refused"
+            page = c.get(f"/devices/{mine}").text
+            assert "delkey alice" not in page and "delkey root AAAAC3" in page and "unlock alice" in page
+            assert "lock root" not in page and 'data-open="acct-add"' in page
             page = c.get(f"/devices/{mine}").text
             assert "Logs zeigen" in page and f"param.{tid}.dienst" in page
             assert c.get("/templates", follow_redirects=False).status_code == 303  # no templates.manage

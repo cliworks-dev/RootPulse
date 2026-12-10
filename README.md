@@ -48,6 +48,15 @@ Das Inventar liest die systemd-Dienste jedes Geräts aus. Auf der Geräteseite (
 stoppen, neu starten und der Autostart an- oder abschalten (Recht „Dienste …“). Fehlgeschlagene Dienste stehen oben und
 erscheinen auf Dashboard und Geräteliste. Nach jeder Dienst-Aktion wird der Status des Dienstes sofort aktualisiert.
 
+## Lokale Benutzer und SSH-Schlüssel
+
+Das Inventar liest die lokalen Konten (root und UID ≥ 1000) samt ihren `authorized_keys` aus. Auf der Geräteseite
+(Tab *Benutzer*) lassen sich mit dem Recht „Lokale Linux-Benutzer und SSH-Schlüssel verwalten“ Benutzer anlegen
+(ohne Passwort, optional gleich mit SSH-Schlüssel), sperren/entsperren (sperrt auch die Schlüssel-Anmeldung), löschen
+(das Home-Verzeichnis bleibt), Admin-Rechte über die Gruppe `sudo` bzw. `wheel` vergeben und SSH-Schlüssel hinzufügen
+oder entfernen. root lässt sich nicht sperren oder löschen. Das Recht ist faktisch root-Zugang – nur an Admins vergeben.
+Benötigt `setpriv` (util-linux) auf dem Gerät.
+
 ## Befehlsvorlagen
 
 Unter *Befehlsvorlagen* (Recht „Befehlsvorlagen verwalten“) gespeicherte Befehle mit Platzhaltern wie

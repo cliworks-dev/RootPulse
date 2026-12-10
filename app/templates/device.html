@@ -158,6 +158,7 @@
       <button type="button" class="tab active" data-tab="upd">Updates <span class="tab-count">{{ (f.upgradable or [])|length }}</span></button>
       <button type="button" class="tab" data-tab="inst">Installiert <span class="tab-count">{{ packages|length }}</span></button>
       <button type="button" class="tab" data-tab="svc">Dienste <span class="tab-count {{ 'bg-rose-500/15 text-rose-600 dark:text-rose-400' if f.services_failed }}" {% if f.services_failed %}title="{{ f.services_failed }} fehlgeschlagen"{% endif %}>{{ f.services_failed or (f.services or [])|length }}</span></button>
+      <button type="button" class="tab" data-tab="acct">Benutzer <span class="tab-count">{{ (f.accounts or [])|length }}</span></button>
     </div>
     <input type="search" class="input w-full py-1.5 sm:w-64" placeholder="Filtern …" data-filter aria-label="Filtern">
   </div>
@@ -250,6 +251,73 @@
     <div class="empty"><p>{{ "Keine systemd-Dienste gefunden." if f.services is defined and f.services is not none else "Noch keine Dienste – „Inventar aktualisieren“ ausführen." }}</p></div>
     {% endif %}
   </div>
+  <div data-panel="acct" hidden>
+    {% set acct_ok = can("action.accounts", d.id) %}
+    {% if acct_ok and f.accounts is not none and f.accounts is defined %}
+    <div class="flex flex-wrap justify-end gap-2 border-b border-zinc-200 px-5 py-3 dark:border-white/10">
+      <button type="button" class="btn btn-ghost" data-open="acct-key">{{ icon("key") }} SSH-Schlüssel hinzufügen</button>
+      <button type="button" class="btn btn-ghost" data-open="acct-add">{{ icon("plus") }} Benutzer anlegen</button>
+    </div>
+    {% endif %}
+    {% if f.accounts %}
+    <div class="max-h-[32rem] overflow-auto">
+      <table class="table">
+        <thead class="sticky top-0 bg-white dark:bg-zinc-900"><tr><th>Benutzer</th><th>Status</th><th>SSH-Schlüssel</th><th></th></tr></thead>
+        <tbody>
+          {% for a in f.accounts %}
+          <tr data-row="{{ a.name }} {{ a["keys"]|map(attribute='comment')|join(' ')|lower }}">
+            <td class="align-top">
+              <div class="font-mono text-[13px] font-medium">{{ a.name }}</div>
+              <div class="text-xs text-zinc-500">UID {{ a.uid }} · {{ a.home }} · {{ a.shell }}</div>
+            </td>
+            <td class="align-top">
+              <div class="flex flex-wrap gap-1">
+                {% if a.locked %}<span class="chip chip-rose">gesperrt</span>{% else %}<span class="chip chip-emerald">aktiv</span>{% endif %}
+                {% if a.admin %}<span class="chip chip-sky" title="Mitglied von sudo/wheel">Admin</span>{% endif %}
+                <span class="chip" title="Passwort-Anmeldung">{{ {"set": "Passwort", "locked": "nur Schlüssel", "none": "nur Schlüssel"}[a.password] }}</span>
+              </div>
+            </td>
+            <td class="align-top">
+              {% for k in a["keys"] %}
+              <div class="flex items-center gap-2 py-0.5 text-xs">
+                <span class="chip font-mono">{{ k.type|replace("ssh-", "")|replace("ecdsa-sha2-", "")|replace("@openssh.com", "") }}</span>
+                <span class="truncate" title="{{ k.fp }}{% if k.options %} · Optionen: {{ k.options }}{% endif %}">{{ k.comment or k.fp[:24] ~ "…" }}</span>
+                {% if acct_ok %}
+                <form method="post" action="/actions" class="ml-auto">
+                  <input type="hidden" name="device_ids" value="{{ d.id }}"><input type="hidden" name="kind" value="account">
+                  <button class="btn-icon text-rose-500" name="command" value="delkey {{ a.name }} {{ k.blob }}" title="Schlüssel entfernen" data-confirm="Schlüssel „{{ k.comment or k.fp }}“ von {{ a.name }} auf {{ d.name }} entfernen?">{{ icon("trash", "size-3.5") }}</button>
+                </form>
+                {% endif %}
+              </div>
+              {% else %}<span class="text-xs text-zinc-500">–</span>{% endfor %}
+            </td>
+            <td class="text-right align-top">
+              {% if acct_ok and a.uid != 0 %}
+              <form method="post" action="/actions" class="inline-flex gap-1">
+                <input type="hidden" name="device_ids" value="{{ d.id }}"><input type="hidden" name="kind" value="account">
+                {% if a.locked %}
+                <button class="btn-icon text-emerald-500" name="command" value="unlock {{ a.name }}" title="Entsperren">{{ icon("lock") }}</button>
+                {% else %}
+                <button class="btn-icon" name="command" value="lock {{ a.name }}" title="Sperren (Passwort und SSH-Schlüssel)" data-confirm="{{ a.name }} auf {{ d.name }} sperren? Anmeldungen per Passwort und SSH-Schlüssel sind danach nicht mehr möglich.">{{ icon("lock") }}</button>
+                {% endif %}
+                {% if a.admin %}
+                <button class="btn-icon text-sky-500" name="command" value="nosudo {{ a.name }}" title="Admin-Rechte entziehen" data-confirm="{{ a.name }} auf {{ d.name }} die Admin-Rechte (sudo/wheel) entziehen?">{{ icon("shield") }}</button>
+                {% else %}
+                <button class="btn-icon text-zinc-400" name="command" value="sudo {{ a.name }}" title="Admin-Rechte geben (sudo/wheel)" data-confirm="{{ a.name }} auf {{ d.name }} Admin-Rechte (sudo/wheel) geben?">{{ icon("shield") }}</button>
+                {% endif %}
+                <button class="btn-icon text-rose-500" name="command" value="delete {{ a.name }}" title="Löschen" data-confirm="Benutzer {{ a.name }} auf {{ d.name }} löschen? Das Home-Verzeichnis bleibt erhalten.">{{ icon("trash") }}</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty"><p>Noch keine Benutzerliste – „Inventar aktualisieren“ ausführen.</p></div>
+    {% endif %}
+  </div>
   <div class="empty hidden" data-nomatch><p>Nichts gefunden.</p></div>
 </section>
 
@@ -260,5 +328,24 @@
   {% else %}<div class="empty"><p>Noch keine Aktionen.</p></div>{% endif %}
 </section>
 
+{% if can("action.accounts", d.id) and f.accounts %}
+{% call modal("acct-add", "Benutzer auf " ~ d.name ~ " anlegen") %}
+  <form method="post" action="/actions" class="space-y-4">
+    <input type="hidden" name="device_ids" value="{{ d.id }}"><input type="hidden" name="kind" value="account"><input type="hidden" name="acct_op" value="add">
+    <label class="block"><span class="label">Benutzername</span><input class="input mt-1 font-mono" name="acct_user" required pattern="[a-z_][a-z0-9_\-]{0,31}" autocomplete="off"></label>
+    <label class="block"><span class="label">SSH-Schlüssel (optional)</span><textarea class="input mt-1 font-mono text-xs" name="acct_arg" rows="3" placeholder="ssh-ed25519 AAAA… name@rechner"></textarea></label>
+    <p class="text-xs text-zinc-500">Der Benutzer bekommt kein Passwort – die Anmeldung läuft über den SSH-Schlüssel. Admin-Rechte danach in der Liste vergeben.</p>
+    <div class="flex justify-end gap-2"><button type="button" class="btn btn-ghost" data-close>Abbrechen</button><button class="btn btn-primary">{{ icon("plus") }} Anlegen</button></div>
+  </form>
+{% endcall %}
+{% call modal("acct-key", "SSH-Schlüssel auf " ~ d.name ~ " hinzufügen") %}
+  <form method="post" action="/actions" class="space-y-4">
+    <input type="hidden" name="device_ids" value="{{ d.id }}"><input type="hidden" name="kind" value="account"><input type="hidden" name="acct_op" value="addkey">
+    <label class="block"><span class="label">Benutzer</span><select class="input mt-1" name="acct_user">{% for a in f.accounts %}<option>{{ a.name }}</option>{% endfor %}</select></label>
+    <label class="block"><span class="label">Öffentlicher Schlüssel</span><textarea class="input mt-1 font-mono text-xs" name="acct_arg" rows="4" required placeholder="ssh-ed25519 AAAA… name@rechner"></textarea></label>
+    <div class="flex justify-end gap-2"><button type="button" class="btn btn-ghost" data-close>Abbrechen</button><button class="btn btn-primary">{{ icon("key") }} Hinzufügen</button></div>
+  </form>
+{% endcall %}
+{% endif %}
 {% if can("device.edit", d.id) %}{% call modal("device-edit", "Gerät bearbeiten") %}{{ device_form("/devices/%d"|format(d.id), d) }}{% endcall %}{% endif %}
 {% endblock %}

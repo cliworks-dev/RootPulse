@@ -426,7 +426,10 @@ def mass_ctx(devices: list[dict]) -> dict:
 async def action_start(request: Request, user=Depends(current_user), device_ids: list[int] = Form([]),
                        target: str = Form(""), kind: str = Form(...), command: str = Form("")):
     ref = urlparse(request.headers.get("referer", "")).path or "/devices"
-    res = launch(user, kind, command, device_ids, target, params=form_params(await request.form(), kind))
+    form = await request.form()
+    if kind == "account" and "acct_op" in form:  # modal forms send the parts separately
+        command = " ".join(str(form.get(k, "")).strip() for k in ("acct_op", "acct_user", "acct_arg"))
+    res = launch(user, kind, command, device_ids, target, params=form_params(form, kind))
     if "error" in res:
         flash(request, res["error"], "error")
         return back(ref)
@@ -478,6 +481,11 @@ def resolve_action(kind: str, command: str, params: dict | None = None) -> tuple
         if not cmd:
             raise ValueError("Ungültige Dienst-Aktion.")
         return "service", "Dienst", "action.service", cmd
+    if kind == "account":
+        cmd = inventory.account_command(command)
+        if not cmd:
+            raise ValueError("Ungültige Benutzer-Aktion (Benutzername oder SSH-Schlüssel prüfen).")
+        return "account", "Benutzerverwaltung", "action.accounts", cmd
     command = command.strip()
     if kind not in jobs.COMMANDS or kind == "template" or (kind == "custom" and not command):
         raise ValueError("Bitte eine Aktion wählen (bei „Eigener Befehl“ mit Befehl).")
@@ -630,7 +638,7 @@ def _save_schedule(user, sid, f):
     if f["target"] not in all_targets():
         raise ValueError("Unbekanntes Ziel.")
     cron = scheduler.build(f["mode"], f["time"], f["days"], f["minute"], f["cron"])
-    command = f["command"] if f["kind"] in ("custom", "service") else json.dumps(f["params"]) if f["params"] is not None else ""
+    command = f["command"] if f["kind"] in ("custom", "service", "account") else json.dumps(f["params"]) if f["params"] is not None else ""
     if sid is None:
         sid = db.x("INSERT INTO schedules(name, kind, command, target, cron, owner_id, created) VALUES (?,?,?,?,?,?,?)",
                    f["name"], f["kind"], command, f["target"], cron, user["id"], time.time())

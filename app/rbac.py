@@ -18,6 +18,7 @@ PERMISSIONS = {
     "action.upgrade": ("System-Upgrade", True),
     "action.reboot": ("Neustart", True),
     "action.service": ("Dienste starten, stoppen, neu starten, (de)aktivieren", True),
+    "action.accounts": ("Lokale Linux-Benutzer und SSH-Schlüssel verwalten (gleichwertig mit root-Zugang)", True),
     "action.custom": ("Eigene Befehle als root ausführen", True),
     "action.answer": ("Rückfragen beantworten", True),
     "action.cancel": ("Aktionen abbrechen", True),
@@ -34,7 +35,7 @@ PERMISSIONS = {
 PERMISSION_SECTIONS = [
     ("Geräte", ["device.view", "device.edit", "device.create"]),
     ("Aktionen", ["action.inventory", "action.update", "action.upgrade", "action.reboot", "action.service",
-                  "action.custom", "action.answer", "action.cancel"]),
+                  "action.accounts", "action.custom", "action.answer", "action.cancel"]),
     ("Verwaltung", ["groups.manage", "templates.manage", "schedules.manage", "users.manage", "ldap.manage", "system.update", "system.backup"]),
 ]
 DEVICE_PERMS = [p for p, (_, scoped) in PERMISSIONS.items() if scoped]

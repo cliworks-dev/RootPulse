@@ -192,6 +192,52 @@ def test_split_image():
     assert updater.split_image("localhost:5000/rootpulse:0.9.1") == ("localhost:5000/rootpulse", "0.9.1")
     assert updater.REPO == "cliworks-dev/RootPulse"
 
+
+def test_accounts():
+    import shlex, shutil, subprocess
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+    pub = ed25519.Ed25519PrivateKey.generate().public_key().public_bytes(
+        serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH).decode()
+    blob = pub.split()[1]
+    f = inventory.parse("\n".join([
+        "==accounts==",
+        "u\troot\t0\t/root\t/bin/bash\t$:\t root",
+        f"k\t{pub} admin@laptop",
+        "u\talice\t1000\t/home/alice\t/bin/bash\t!:1\talice sudo",
+        f'k\tfrom="10.0.0.1" {pub}',
+        "k\tgarbage line",
+        "u\tbob\t1001\t/home/bob\t/usr/sbin/nologin\t*:",
+    ]))
+    root, alice, bob = f["accounts"]
+    assert (root["password"], root["locked"], root["admin"], len(root["keys"])) == ("set", False, False, 1)
+    assert root["keys"][0]["comment"] == "admin@laptop" and root["keys"][0]["fp"].startswith("SHA256:")
+    assert (alice["password"], alice["locked"], alice["admin"]) == ("locked", True, True)
+    assert alice["keys"][0]["options"] == 'from="10.0.0.1"' and alice["keys"][0]["blob"] == blob
+    assert (bob["password"], bob["keys"]) == ("none", [])
+    assert inventory.parse("==os==\nID=x")["accounts"] is None
+
+    assert inventory.key_line(f"  {pub} me@pc \n") == f"{pub} me@pc"
+    for bad in [f'from="x" {pub}', f"{pub}\n{pub}", "ssh-rsa " + blob, pub.replace("ssh-ed25519", "ssh-rsa"),
+                f"{pub} a\x07b", "ssh-ed25519 notbase64!!"]:
+        assert inventory.key_line(bad) is None, bad
+
+    ok = [f"add alice", f"add alice {pub} x", "delete alice", "lock alice", "unlock alice", "sudo alice",
+          "nosudo alice", f"addkey alice {pub}", f"delkey alice {blob}"]
+    for spec in ok:
+        cmd = inventory.account_command(spec)
+        assert cmd and cmd.endswith("exit $rc") and "==acct==" in cmd, spec
+        if shutil.which("bash") and sys.platform != "win32":  # on Windows "bash" may be WSL
+            assert subprocess.run(["bash", "-n", "-c", cmd]).returncode == 0, spec
+    for spec in ["add Alice", "add -o", "add a;id", "rm alice", f"addkey alice {pub}; id", "addkey alice",
+                 "delkey alice x'y", "add alice notakey", f"addkey alice $(id) {pub}"]:
+        assert inventory.account_command(spec) is None, spec
+    assert shlex.quote(f"{pub} my comment; id") in inventory.account_command(f"addkey alice {pub} my comment; id")
+    out = "Schlüssel eingetragen.\r\n==acct==\r\nu\talice\t1000\t/home/alice\t/bin/bash\t!:\talice\r\n" \
+          f"k\t{pub} c\r\n"
+    assert [a["name"] for a in inventory.account_state(out)] == ["alice"]
+    assert inventory.account_state("nothing") is None
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
