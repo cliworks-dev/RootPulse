@@ -12,6 +12,8 @@ echo "==cpus=="; nproc
 echo "==mem=="; free -b 2>/dev/null | awk '/^Mem:/{print $2" "$7}'
 echo "==disk=="; df -B1 --output=size,avail / 2>/dev/null | tail -1
 echo "==ip=="; ip -brief addr 2>/dev/null | grep -v '^lo '
+echo "==services=="; systemctl list-units --type=service --all --no-legend --plain --no-pager 2>/dev/null
+echo "==service_files=="; systemctl list-unit-files --type=service --no-legend --no-pager 2>/dev/null
 if command -v apt-get >/dev/null 2>&1; then
 echo "==installed=="; dpkg-query -W -f '${Package}\t${Version}\t${Architecture}\t${Installed-Size}\t${binary:Summary}\n' 2>/dev/null
 echo "==upgradable=="; apt-get -s -o Debug::NoLocking=1 dist-upgrade 2>/dev/null | grep '^Inst '
@@ -100,6 +102,54 @@ def vercmp(a: str, b: str) -> int:
     return 0
 
 
+SERVICE_RE = re.compile(r"^[A-Za-z0-9@._:\-]+\.service$")
+SERVICE_OPS = {"start": "Starten", "stop": "Stoppen", "restart": "Neu starten", "enable": "Aktivieren (Autostart)",
+               "disable": "Deaktivieren (kein Autostart)"}
+
+
+def service_command(spec: str) -> str | None:
+    """'restart nginx.service' -> shell command, or None if invalid. Only whitelisted ops on a plain unit name,
+    so action.service never allows arbitrary commands. Ends with `systemctl show` for service_state()."""
+    op, _, unit = spec.strip().partition(" ")
+    if op not in SERVICE_OPS or not SERVICE_RE.match(unit) or unit.startswith("-"):
+        return None
+    return (f"systemctl {op} {unit}; rc=$?; systemctl status {unit} --no-pager -l -n 15; "
+            f"echo ==svc==; systemctl show -p Id -p Description -p ActiveState -p SubState -p UnitFileState {unit}; exit $rc")
+
+
+def _service(name, description="", active="inactive", sub="dead", enabled=""):
+    return {"name": name, "description": description, "active": active, "sub": sub, "enabled": enabled}
+
+
+def service_state(output: str) -> dict | None:
+    """Parse the `systemctl show` block that service_command() prints last."""
+    _, sep, block = output.replace("\r", "").rpartition("==svc==")
+    kv = dict(l.split("=", 1) for l in block.splitlines() if "=" in l) if sep else {}
+    if not SERVICE_RE.match(kv.get("Id", "")):
+        return None
+    return _service(kv["Id"], kv.get("Description", ""), kv.get("ActiveState", ""), kv.get("SubState", ""),
+                    kv.get("UnitFileState", ""))
+
+
+def _services(units, files) -> list | None:
+    if not units and not files:
+        return None  # no systemd (or no data)
+    enabled = {}
+    for line in files:
+        t = line.split()
+        if len(t) >= 2 and SERVICE_RE.match(t[0]):
+            enabled[t[0]] = t[1]
+    services = {}
+    for line in units:
+        t = line.lstrip("●* ").split(None, 4)
+        if len(t) >= 4 and SERVICE_RE.match(t[0]) and t[1] != "not-found":
+            services[t[0]] = _service(t[0], t[4] if len(t) > 4 else "", t[2], t[3], enabled.get(t[0], ""))
+    for name, state in enabled.items():  # installed but never loaded since boot (e.g. disabled)
+        if name not in services and "@" not in name and state in ("enabled", "disabled"):
+            services[name] = _service(name, enabled=state)
+    return sorted(services.values(), key=lambda s: s["name"])
+
+
 def _int(lines, idx=0):
     try:
         return int(lines[0].split()[idx])
@@ -181,6 +231,8 @@ def parse(text: str) -> dict:
         "ips": [" ".join(l.split()[2:]) for l in sections.get("ip", []) if len(l.split()) > 2],
         "packages": len(installed) if "installed" in sections else None,
         "installed": installed,
+        "services": (services := _services(sections.get("services", []), sections.get("service_files", []))),
+        "services_failed": sum(s["active"] == "failed" for s in services) if services is not None else None,
         "pkg_manager": "dnf" if "rpm_updates" in sections else "apt" if "upgradable" in sections else None,
         "upgradable": upgradable or [],
         "updates": len(upgradable) if upgradable is not None else None,

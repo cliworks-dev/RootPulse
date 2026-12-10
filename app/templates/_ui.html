@@ -104,7 +104,34 @@
 </form>
 {%- endmacro %}
 
-{% macro action_fields(targets, counts, kind=None, target="all", command="", allow_empty=False) -%}
+{% macro template_fields(kind=None, params={}, device_id=None) -%}
+{# Command templates as extra choices of the "kind" radio group, plus their placeholder inputs. #}
+{% set ns = namespace(shown=[]) %}
+{% for t in TPLS if (can(t.key, device_id) if device_id else has(t.key)) or t.key == kind %}{% set ns.shown = ns.shown + [t] %}{% endfor %}
+{% set shown = ns.shown %}
+{% if shown %}
+<div class="label mt-4">Befehlsvorlagen</div>
+<div class="mt-2 grid gap-2 sm:grid-cols-2">
+  {% for t in shown %}
+  <label class="choice" title="{{ t.description }}">
+    <input type="radio" name="kind" value="{{ t.key }}" class="sr-only" {{ "checked" if t.key == kind }}>
+    <span class="choice-icon">{{ icon("terminal") }}</span><span class="text-sm font-medium">{{ t.name }}</span>
+  </label>
+  {% endfor %}
+</div>
+{% for t in shown if t.params or t.description %}
+<div class="mt-2 space-y-2 rounded-xl border border-zinc-200 p-3 dark:border-white/10" data-tpl-for="{{ t.key }}" hidden>
+  {% if t.description %}<p class="text-xs text-zinc-500">{{ t.description }}</p>{% endif %}
+  {% for p in t.params %}
+  <label class="block"><span class="label">{{ p }}</span>
+    <input name="param.{{ t.id }}.{{ p }}" value="{{ params.get(p, '') if t.key == kind }}" class="input mt-1 font-mono" autocomplete="off"></label>
+  {% endfor %}
+</div>
+{% endfor %}
+{% endif %}
+{%- endmacro %}
+
+{% macro action_fields(targets, counts, kind=None, target="all", command="", allow_empty=False, params={}) -%}
 <div>
   <div class="label">Aktion</div>
   <div class="mt-2 grid gap-2 sm:grid-cols-2">
@@ -115,6 +142,7 @@
     </label>
     {% endfor %}
   </div>
+  {{ template_fields(kind, params) }}
   <textarea name="command" rows="3" class="input mass-command mt-2 font-mono text-[13px]" placeholder="Befehl für „Eigener Befehl“, läuft als root">{{ command }}</textarea>
 </div>
 <div>

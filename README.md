@@ -42,6 +42,20 @@ verpasste Termine (RootPulse war aus) nicht nachgeholt. Zeitzone über `ROOTPULS
   haben bei gleichem Namen Vorrang; mindestens ein lokaler Administrator bleibt immer erhalten.
 - Beim Update von einer älteren Version werden alle bestehenden Benutzer Administratoren.
 
+## Dienste
+
+Das Inventar liest die systemd-Dienste jedes Geräts aus. Auf der Geräteseite (Tab *Dienste*) lassen sie sich starten,
+stoppen, neu starten und der Autostart an- oder abschalten (Recht „Dienste …“). Fehlgeschlagene Dienste stehen oben und
+erscheinen auf Dashboard und Geräteliste. Nach jeder Dienst-Aktion wird der Status des Dienstes sofort aktualisiert.
+
+## Befehlsvorlagen
+
+Unter *Befehlsvorlagen* (Recht „Befehlsvorlagen verwalten“) gespeicherte Befehle mit Platzhaltern wie
+`journalctl -u {{dienst}} -n {{zeilen}}`. Jede Vorlage ist ein eigenes Recht, das unter *Rollen* freigegeben wird –
+so dürfen z.B. Operatoren „nginx neu laden“ ausführen, aber keine beliebigen Befehle. Platzhalter werden beim Ausführen
+abgefragt und automatisch maskiert, eingeschleuste Befehle sind damit nicht möglich. Vorlagen gibt es auf der
+Geräteseite, bei Massenaktionen und in Zeitplänen.
+
 ## Paketsuche
 
 Unter *Pakete* durchsucht RootPulse die installierten Pakete aller Geräte (Stand: letztes Inventar), optional mit

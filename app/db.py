@@ -126,6 +126,15 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+-- AUTOINCREMENT: ids are permission keys ("tpl:<id>") in roles and must never be reused
+CREATE TABLE IF NOT EXISTS command_templates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    command TEXT NOT NULL,
+    updated_by TEXT NOT NULL DEFAULT '',
+    updated REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS device_packages (
     device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
     name TEXT NOT NULL,

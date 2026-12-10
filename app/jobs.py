@@ -17,7 +17,9 @@ COMMANDS = {
     "upgrade": ("System-Upgrade", "if command -v apt-get >/dev/null 2>&1; then apt-get update && apt-get -y dist-upgrade; "
                                   "else dnf -y upgrade --refresh; fi"),
     "reboot": ("Neustart", "nohup sh -c 'sleep 2; systemctl reboot' >/dev/null 2>&1 &"),
+    "service": ("Dienst", None),
     "custom": ("Eigener Befehl", None),
+    "template": ("Vorlage", None),
 }
 KIND_LABELS = {k: v[0] for k, v in COMMANDS.items()}
 
@@ -120,6 +122,18 @@ def cancel(action_id: int, username: str) -> bool:
     return True
 
 
+def update_service(device_id: int, svc: dict):
+    """Refresh one service in the stored facts after a service action, without a full inventory."""
+    row = db.q1("SELECT facts_json FROM devices WHERE id=?", device_id)
+    if not row:
+        return
+    facts = json.loads(row[0] or "{}")
+    services = [s for s in facts.get("services") or [] if s["name"] != svc["name"]] + [svc]
+    facts["services"] = sorted(services, key=lambda s: s["name"])
+    facts["services_failed"] = sum(s["active"] == "failed" for s in services)
+    db.x("UPDATE devices SET facts_json=? WHERE id=?", json.dumps(facts), device_id)
+
+
 async def _run(aid: int, dev: dict, kind: str, command: str, queue: asyncio.Queue):
     output: list[str] = []
 
@@ -160,6 +174,8 @@ async def _run(aid: int, dev: dict, kind: str, command: str, queue: asyncio.Queu
             log(aid, "sys", "Gerätedaten aktualisiert.")
         log(aid, "sys", f"Beendet mit Exit-Code {code}.")
         set_status(aid, "success" if code == 0 else "failed", code)
+        if kind == "service" and (svc := inventory.service_state("".join(output))):
+            update_service(dev["id"], svc)
         if kind == "upgrade" and code == 0 and db.q1("SELECT 1 FROM devices WHERE id=?", dev["id"]):
             start(dev["id"], "inventory", None, "system")
     except asyncio.CancelledError:

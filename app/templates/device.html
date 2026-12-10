@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_ui.html" import icon, pill, ts, action_row, device_form, modal with context %}
+{% from "_ui.html" import icon, pill, ts, action_row, device_form, modal, template_fields with context %}
 {% block title %}{{ d.name }}{% endblock %}
 {% block content %}
 {% set f = d.facts %}
@@ -54,7 +54,26 @@
     </div>
   {% endcall %}
   {% endif %}
+  {% set tns = namespace(any=false) %}{% for t in TPLS if can(t.key, d.id) %}{% set tns.any = true %}{% endfor %}
+  {% if tns.any %}
+  <button type="button" class="action-tile" data-open="tpl-run">
+    <span class="action-tile-icon">{{ icon("list") }}</span>
+    <span class="text-left"><span class="block text-sm font-medium">Vorlage</span><span class="block text-xs text-zinc-500">freigegebene Befehle</span></span>
+  </button>
+  {% endif %}
 </form>
+{% if tns.any %}
+{% call modal("tpl-run", "Vorlage auf " ~ d.name ~ " ausführen") %}
+  <form method="post" action="/actions">
+    <input type="hidden" name="device_ids" value="{{ d.id }}">
+    {{ template_fields(none, {}, d.id) }}
+    <div class="mt-5 flex justify-end gap-2">
+      <button type="button" class="btn btn-ghost" data-close>Abbrechen</button>
+      <button class="btn btn-primary">{{ icon("play") }} Ausführen</button>
+    </div>
+  </form>
+{% endcall %}
+{% endif %}
 
 <div class="mt-6 grid gap-6 lg:grid-cols-3">
   <section class="card lg:col-span-2">
@@ -138,8 +157,9 @@
     <div class="flex gap-1 rounded-xl bg-zinc-500/10 p-1 text-sm">
       <button type="button" class="tab active" data-tab="upd">Updates <span class="tab-count">{{ (f.upgradable or [])|length }}</span></button>
       <button type="button" class="tab" data-tab="inst">Installiert <span class="tab-count">{{ packages|length }}</span></button>
+      <button type="button" class="tab" data-tab="svc">Dienste <span class="tab-count {{ 'bg-rose-500/15 text-rose-600 dark:text-rose-400' if f.services_failed }}" {% if f.services_failed %}title="{{ f.services_failed }} fehlgeschlagen"{% endif %}>{{ f.services_failed or (f.services or [])|length }}</span></button>
     </div>
-    <input type="search" class="input w-full py-1.5 sm:w-64" placeholder="Pakete filtern …" data-filter aria-label="Pakete filtern">
+    <input type="search" class="input w-full py-1.5 sm:w-64" placeholder="Filtern …" data-filter aria-label="Filtern">
   </div>
   <div data-panel="upd">
     {% if f.upgradable %}
@@ -186,7 +206,51 @@
     <div class="empty"><p>Noch keine Paketliste – „Inventar aktualisieren“ ausführen.</p></div>
     {% endif %}
   </div>
-  <div class="empty hidden" data-nomatch><p>Keine Pakete gefunden.</p></div>
+  <div data-panel="svc" hidden>
+    {% if f.services %}
+    <div class="max-h-[32rem] overflow-auto">
+      <table class="table">
+        <thead class="sticky top-0 bg-white dark:bg-zinc-900"><tr><th>Dienst</th><th>Status</th><th>Autostart</th><th></th></tr></thead>
+        <tbody>
+          {% for s in (f.services|selectattr("active", "equalto", "failed")|list) + (f.services|rejectattr("active", "equalto", "failed")|list) %}
+          <tr data-row="{{ s.name|lower }} {{ s.description|lower }} {{ s.active }}">
+            <td>
+              <div class="font-mono text-[13px] font-medium">{{ s.name }}</div>
+              <div class="text-xs text-zinc-500">{{ s.description }}</div>
+            </td>
+            <td>
+              {% set chip = {"active": "chip-emerald", "failed": "chip-rose", "activating": "chip-amber", "deactivating": "chip-amber", "reloading": "chip-amber"}.get(s.active, "") %}
+              <span class="chip {{ chip }}">{{ {"active": "läuft", "failed": "fehlgeschlagen", "inactive": "gestoppt", "activating": "startet", "deactivating": "stoppt", "reloading": "lädt neu"}.get(s.active, s.active) }}{% if s.sub and s.active == "active" and s.sub != "running" %} · {{ s.sub }}{% endif %}</span>
+            </td>
+            <td class="text-xs text-zinc-500">{{ {"enabled": "an", "disabled": "aus", "static": "statisch", "masked": "maskiert", "indirect": "indirekt", "generated": "generiert"}.get(s.enabled, s.enabled or "–") }}</td>
+            <td class="text-right">
+              {% if can("action.service", d.id) and s.enabled != "masked" %}
+              <form method="post" action="/actions" class="inline-flex gap-1">
+                <input type="hidden" name="device_ids" value="{{ d.id }}"><input type="hidden" name="kind" value="service">
+                <button class="btn-icon" name="command" value="restart {{ s.name }}" title="Neu starten" data-confirm="{{ s.name }} auf {{ d.name }} neu starten?">{{ icon("refresh") }}</button>
+                {% if s.active in ("active", "activating", "reloading") %}
+                <button class="btn-icon text-rose-500" name="command" value="stop {{ s.name }}" title="Stoppen" data-confirm="{{ s.name }} auf {{ d.name }} stoppen?">{{ icon("pause") }}</button>
+                {% else %}
+                <button class="btn-icon text-emerald-500" name="command" value="start {{ s.name }}" title="Starten">{{ icon("play") }}</button>
+                {% endif %}
+                {% if s.enabled == "enabled" %}
+                <button class="btn-icon" name="command" value="disable {{ s.name }}" title="Autostart deaktivieren" data-confirm="Autostart von {{ s.name }} auf {{ d.name }} deaktivieren? Der Dienst startet beim nächsten Boot nicht mehr.">{{ icon("power") }}</button>
+                {% elif s.enabled == "disabled" %}
+                <button class="btn-icon text-zinc-400" name="command" value="enable {{ s.name }}" title="Autostart aktivieren">{{ icon("power") }}</button>
+                {% endif %}
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty"><p>{{ "Keine systemd-Dienste gefunden." if f.services is defined and f.services is not none else "Noch keine Dienste – „Inventar aktualisieren“ ausführen." }}</p></div>
+    {% endif %}
+  </div>
+  <div class="empty hidden" data-nomatch><p>Nichts gefunden.</p></div>
 </section>
 
 <section class="card mt-6">

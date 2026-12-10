@@ -224,6 +224,69 @@ def test_package_search():
         assert "libssl_x" not in c.get("/packages", params={"q": "l_x%"}).text  # % is literal, not a wildcard
 
 
+def test_templates_and_services():
+    import shlex
+    from fastapi.testclient import TestClient
+    from app import jobs, main
+    new = lambda name: db.x("INSERT INTO devices(name, host, username, password_enc, root_username, root_password_enc, "  # noqa: E731
+                            "created) VALUES (?, '127.0.0.1', '', '', 'root', '', 0)", name)
+    mine, other = new("tpl-mine"), new("tpl-other")
+    g = db.x("INSERT INTO device_groups(name) VALUES ('tpl')")
+    db.x("INSERT INTO device_group_members(group_id, device_id) VALUES (?,?)", g, mine)
+    admin = db.x("INSERT INTO users(username, pw_hash, created) VALUES ('tpl-admin', ?, 0)", crypto.hash_pw("tpl-password"))
+    db.x("INSERT INTO user_roles(user_id, role_id) VALUES (?,?)", admin, rbac.admin_role_id())
+    op = db.x("INSERT INTO users(username, pw_hash, created) VALUES ('tpl-op', ?, 0)", crypto.hash_pw("tpl-password"))
+    started = []
+    jobs_start, jobs.start = jobs.start, lambda did, kind, cmd, actor, batch=None: started.append((did, kind, cmd)) or len(started)
+    try:
+        with TestClient(main.app) as c:
+            assert c.post("/login", data={"username": "tpl-admin", "password": "tpl-password"}).url.path == "/"
+            c.post("/templates", data={"name": "Logs zeigen", "command": "journalctl -u {{dienst}} -n {{ zeilen }}"})
+            tid = db.q1("SELECT id FROM command_templates WHERE name='Logs zeigen'")[0]
+            key = rbac.template_key(tid)
+            c.post("/roles", data={"name": "tpl-runner", "perms": [key, "action.service", "bogus.perm"], "scope": "groups",
+                                   "group_ids": [g]})
+            role = db.q1("SELECT id, permissions FROM roles WHERE name='tpl-runner'")
+            assert json.loads(role[1]) == ["action.service", key]
+            db.x("INSERT INTO user_roles(user_id, role_id) VALUES (?,?)", op, role[0])
+            for page in ("/templates", "/roles", "/schedules", f"/devices/{mine}", "/"):
+                assert c.get(page).status_code == 200, page
+
+            c.post("/schedules", data={"name": "tpl-s", "kind": f"tpl:{tid}", f"param.{tid}.dienst": "cron",
+                                       f"param.{tid}.zeilen": "5", "target": "all", "mode": "daily", "time": "03:00"})
+            sched = db.q1("SELECT * FROM schedules WHERE name='tpl-s'")
+            assert json.loads(sched["command"]) == {"dienst": "cron", "zeilen": "5"}
+            assert "Logs zeigen" in c.get("/schedules").text
+            main.run_schedule(sched)
+            assert started[-1][1:] == ("template", "# Vorlage: Logs zeigen\njournalctl -u cron -n 5")
+            started.clear()
+            c.post("/logout")
+            assert c.post("/login", data={"username": "tpl-op", "password": "tpl-password"}).url.path == "/"
+            evil = "nginx; rm -rf / #"
+            c.post("/actions", data={"device_ids": mine, "kind": f"tpl:{tid}", f"param.{tid}.dienst": evil,
+                                     f"param.{tid}.zeilen": "50", "command": "id"})
+            assert started[-1] == (mine, "template", f"# Vorlage: Logs zeigen\njournalctl -u {shlex.quote(evil)} -n 50")
+            n = len(started)
+            c.post("/actions", data={"device_ids": other, "kind": f"tpl:{tid}", f"param.{tid}.dienst": "x",
+                                     f"param.{tid}.zeilen": "1"})
+            c.post("/actions", data={"device_ids": mine, "kind": f"tpl:{tid}", f"param.{tid}.dienst": "x"})  # zeilen missing
+            c.post("/actions", data={"device_ids": mine, "kind": "custom", "command": "id"})
+            c.post("/actions", data={"device_ids": mine, "kind": "service", "command": "restart a.service; id"})
+            assert len(started) == n, "other device, missing placeholder, custom command and bad unit must be refused"
+            c.post("/actions", data={"device_ids": mine, "kind": "service", "command": "restart nginx.service"})
+            assert started[-1][1] == "service" and started[-1][2].startswith("systemctl restart nginx.service;")
+            page = c.get(f"/devices/{mine}").text
+            assert "Logs zeigen" in page and f"param.{tid}.dienst" in page
+            assert c.get("/templates", follow_redirects=False).status_code == 303  # no templates.manage
+
+        jobs.update_service(mine, {"name": "nginx.service", "description": "", "active": "failed", "sub": "failed",
+                                   "enabled": "enabled"})
+        facts = json.loads(db.q1("SELECT facts_json FROM devices WHERE id=?", mine)[0])
+        assert facts["services_failed"] == 1 and facts["services"][0]["name"] == "nginx.service"
+    finally:
+        jobs.start = jobs_start
+
+
 def test_backup_restore():
     import sqlite3
     from cryptography.fernet import Fernet

@@ -14,7 +14,7 @@
 {% set fv = s.form if s else {"mode": "daily", "time": "03:00"} %}
 <form method="post" action="{{ action }}" class="space-y-5">
   {{ field("Name", "name", s.name if s, required=True, placeholder="z.B. Paketquellen täglich") }}
-  {{ action_fields(targets, counts, s.kind if s else "update", s.target if s else "all", s.command if s else "", allow_empty=True) }}
+  {{ action_fields(targets, counts, s.kind if s else "update", s.target if s else "all", s.command if s and s.kind == "custom" else "", allow_empty=True, params=s.params if s else {}) }}
   <div>
     <div class="label">Wann?</div>
     <div class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -54,7 +54,7 @@
         <tr class="{{ 'opacity-50' if not s.enabled }}">
           <td>
             <div class="font-medium">{{ s.name }}</div>
-            <div class="text-xs text-zinc-500">{{ KINDS[s.kind] }}{% if s.kind == "custom" %} <code class="font-mono">{{ s.command|truncate(30) }}</code>{% endif %} · {{ s.target_label }}
+            <div class="text-xs text-zinc-500">{{ s.kind_label }}{% if s.kind == "custom" %} <code class="font-mono">{{ s.command|truncate(30) }}</code>{% endif %} · {{ s.target_label }}
               · {% if s.owner %}als {{ s.owner }}{% else %}<span class="text-rose-500">ohne Besitzer</span>{% endif %}</div>
           </td>
           <td class="text-sm">{{ s.when }}</td>

@@ -261,6 +261,18 @@ if ($("#update-progress")) {
 }
 
 /* ---------- tabs + client-side table filter ---------- */
+/* command templates: show the placeholder inputs of the chosen template only */
+$$("form").forEach((form) => {
+  const blocks = $$("[data-tpl-for]", form);
+  if (!blocks.length) return;
+  const sync = () => {
+    const kind = $('[name="kind"]:checked', form)?.value;
+    blocks.forEach((b) => { b.hidden = b.dataset.tplFor !== kind; });
+  };
+  form.addEventListener("change", sync);
+  sync();
+});
+
 $$("[data-tabs]").forEach((box) => {
   const filter = $("[data-filter]", box);
   const active = () => $("[data-panel]:not([hidden])", box);

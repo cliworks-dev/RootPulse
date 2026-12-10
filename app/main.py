@@ -1,7 +1,9 @@
 import asyncio
 import json
 import os
+import re
 import secrets
+import shlex
 import sqlite3
 import tempfile
 import time
@@ -147,7 +149,7 @@ def render(request: Request, name: str, user=None, **ctx):
     return templates.TemplateResponse(request, name, {
         "user": user, "flashes": request.session.pop("flash", []), "can": acc.can, "has": acc.has,
         "waiting": jobs.waiting_count(acc.devices("device.view")) if user else 0, "path": request.url.path,
-        "version": updater.VERSION, "update_available": updater.update_available(), **ctx})
+        "version": updater.VERSION, "update_available": updater.update_available(), "TPLS": command_templates(), **ctx})
 
 
 def device_view(row, active: dict, last_status: dict) -> dict:
@@ -254,7 +256,7 @@ async def dashboard(request: Request, user=Depends(current_user)):
         "security": sum(d["facts"].get("security_updates") or 0 for d in devices),
         "reboot": sum(1 for d in devices if d["facts"].get("reboot_required")),
     }
-    attention = [d for d in devices if d["state"][1] in ("waiting", "failed")
+    attention = [d for d in devices if d["state"][1] in ("waiting", "failed") or d["facts"].get("services_failed")
                  or d["facts"].get("updates") or d["facts"].get("reboot_required")]
     cond, args = acc.sql_filter("device.view")
     recent = db.q(f"SELECT * FROM actions WHERE {cond} ORDER BY id DESC LIMIT 8", *args)
@@ -424,7 +426,7 @@ def mass_ctx(devices: list[dict]) -> dict:
 async def action_start(request: Request, user=Depends(current_user), device_ids: list[int] = Form([]),
                        target: str = Form(""), kind: str = Form(...), command: str = Form("")):
     ref = urlparse(request.headers.get("referer", "")).path or "/devices"
-    res = launch(user, kind, command, device_ids, target)
+    res = launch(user, kind, command, device_ids, target, params=form_params(await request.form(), kind))
     if "error" in res:
         flash(request, res["error"], "error")
         return back(ref)
@@ -434,14 +436,70 @@ async def action_start(request: Request, user=Depends(current_user), device_ids:
     return back(f"/actions?batch={res['batch']}")
 
 
+PLACEHOLDER_RE = re.compile(r"\{\{\s*(\w+)\s*\}\}")
+
+
+def template_params(command: str) -> list[str]:
+    return list(dict.fromkeys(PLACEHOLDER_RE.findall(command)))
+
+
+def command_templates() -> list[dict]:
+    return [{**dict(t), "key": rbac.template_key(t["id"]), "params": template_params(t["command"])}
+            for t in db.q("SELECT * FROM command_templates ORDER BY name")]
+
+
+def fill_template(tpl, values: dict) -> str:
+    """Fill {{name}} placeholders. Every value is shell-quoted, so whoever may only run the template
+    cannot smuggle in commands of their own."""
+    missing = [p for p in template_params(tpl["command"]) if not str(values.get(p, "")).strip()]
+    if missing:
+        raise ValueError(f"Bitte ausfüllen: {', '.join(missing)}.")
+    body = PLACEHOLDER_RE.sub(lambda m: shlex.quote(str(values[m.group(1)]).strip()), tpl["command"])
+    return f"# Vorlage: {' '.join(tpl['name'].split())}\n{body}"
+
+
+def form_params(form, kind: str) -> dict | None:
+    """Placeholder values of the chosen template; the fields are named param.<template id>.<placeholder>."""
+    if not kind.startswith("tpl:"):
+        return None
+    prefix = f"param.{kind[4:]}."
+    return {k[len(prefix):]: str(v) for k, v in form.items() if k.startswith(prefix)}
+
+
+def resolve_action(kind: str, command: str, params: dict | None = None) -> tuple[str, str, str, str]:
+    """UI/schedule kind -> (stored kind, label, permission, command). Raises ValueError with a user message."""
+    if kind.startswith("tpl:"):
+        tpl = db.q1("SELECT * FROM command_templates WHERE id=?", int(kind[4:])) if kind[4:].isdigit() else None
+        if not tpl:
+            raise ValueError("Diese Befehlsvorlage gibt es nicht mehr.")
+        return "template", f"Vorlage „{tpl['name']}“", kind, fill_template(tpl, params or {})
+    if kind == "service":
+        cmd = inventory.service_command(command)
+        if not cmd:
+            raise ValueError("Ungültige Dienst-Aktion.")
+        return "service", "Dienst", "action.service", cmd
+    command = command.strip()
+    if kind not in jobs.COMMANDS or kind == "template" or (kind == "custom" and not command):
+        raise ValueError("Bitte eine Aktion wählen (bei „Eigener Befehl“ mit Befehl).")
+    return kind, jobs.KIND_LABELS[kind], f"action.{kind}", command
+
+
+def kind_label(kind: str) -> str:
+    try:
+        return resolve_action(kind, "", None)[1]
+    except ValueError as e:
+        return str(e) if kind.startswith("tpl:") else jobs.KIND_LABELS.get(kind, kind)
+
+
 def launch(user, kind: str, command: str, device_ids: list[int], target: str = "", skip_busy: bool = False,
-           actor: str | None = None) -> dict:
+           actor: str | None = None, params: dict | None = None) -> dict:
     """Start an action on devices (or a target key) with the user's permissions. Shared by the UI and schedules.
     Returns {"error"} or {"aid"} (single device) or {"batch", "count", "summary"}."""
-    command = command.strip()
-    if kind not in jobs.COMMANDS or (kind == "custom" and not command):
-        return {"error": "Bitte eine Aktion wählen (bei „Eigener Befehl“ mit Befehl)."}
-    acc, perm = user["acc"], f"action.{kind}"
+    try:
+        kind, label, perm, command = resolve_action(kind, command, params)
+    except ValueError as e:
+        return {"error": str(e)}
+    acc = user["acc"]
     targets = all_targets()
     if target in targets:
         device_ids = [d["id"] for d in devices_view(acc) if targets[target][1](d)]
@@ -450,7 +508,7 @@ def launch(user, kind: str, command: str, device_ids: list[int], target: str = "
     denied = sum(1 for d in device_ids if not acc.can(perm, d))
     device_ids = [d for d in device_ids if acc.can(perm, d)]
     if denied and not device_ids:
-        return {"error": f"Keine Berechtigung für „{jobs.KIND_LABELS[kind]}“ auf diesen Geräten."}
+        return {"error": f"Keine Berechtigung für „{label}“ auf diesen Geräten."}
     skipped = 0
     if len(device_ids) > 1 or skip_busy:  # mass action: don't stack a second action onto busy devices
         busy = jobs.active_device_ids()
@@ -465,7 +523,7 @@ def launch(user, kind: str, command: str, device_ids: list[int], target: str = "
     for did in device_ids:
         jobs.start(did, kind, command, actor, batch)
     return {"batch": batch, "count": len(device_ids),
-            "summary": f"{jobs.KIND_LABELS[kind]} auf {len(device_ids)} Gerät(en) gestartet"
+            "summary": f"{label} auf {len(device_ids)} Gerät(en) gestartet"
                        + (f", {skipped} beschäftigte übersprungen" if skipped else "")
                        + (f", {denied} ohne Berechtigung übersprungen" if denied else "") + "."}
 
@@ -532,7 +590,9 @@ def run_schedule(s, user=None) -> tuple[str, str | None]:
     user = user or load_user(s["owner_id"])
     if not user:
         return "Übersprungen: Besitzer gelöscht oder gesperrt – Zeitplan neu speichern.", None
-    res = launch(user, s["kind"], s["command"], [], s["target"], skip_busy=True, actor=f"Zeitplan „{s['name']}“")
+    params = json.loads(s["command"] or "{}") if s["kind"].startswith("tpl:") else None
+    res = launch(user, s["kind"], s["command"], [], s["target"], skip_busy=True, actor=f"Zeitplan „{s['name']}“",
+                 params=params)
     if "error" in res:
         return f"Übersprungen: {res['error']}", None
     return res["summary"], f"/actions?batch={res['batch']}"
@@ -545,6 +605,8 @@ async def schedules_page(request: Request, user=Depends(require("schedules.manag
     counts = {key: sum(1 for d in devices if pred(d)) for key, (_, pred) in targets.items()}
     owners = {u["id"]: u["username"] for u in db.q("SELECT id, username FROM users")}
     schedules = [{**dict(s), "when": scheduler.describe(s["cron"]), "form": scheduler.form_values(s["cron"]),
+                  "kind_label": kind_label(s["kind"]),
+                  "params": json.loads(s["command"] or "{}") if s["kind"].startswith("tpl:") else {},
                   "owner": owners.get(s["owner_id"]), "target_label": targets.get(s["target"], ("(gelöschte Gruppe)",))[0]}
                  for s in db.q("SELECT * FROM schedules ORDER BY enabled DESC, next_run")]
     return render(request, "schedules.html", user, schedules=schedules, targets=targets, counts=counts,
@@ -556,20 +618,19 @@ async def _schedule_form(request: Request):
     return {"name": str(f.get("name", "")).strip(), "kind": str(f.get("kind", "")), "command": str(f.get("command", "")).strip(),
             "target": str(f.get("target", "all")), "mode": str(f.get("mode", "daily")), "time": str(f.get("time", "")),
             "days": [int(d) for d in f.getlist("days") if str(d).isdigit()], "minute": int(f.get("minute") or 0),
-            "cron": str(f.get("cron", ""))}
+            "cron": str(f.get("cron", "")), "params": form_params(f, str(f.get("kind", "")))}
 
 
 def _save_schedule(user, sid, f):
     if not f["name"]:
         raise ValueError("Name fehlt.")
-    if f["kind"] not in jobs.COMMANDS or (f["kind"] == "custom" and not f["command"]):
-        raise ValueError("Bitte eine Aktion wählen (bei „Eigener Befehl“ mit Befehl).")
-    if not user["acc"].has(f"action.{f['kind']}"):
-        raise ValueError(f"Du darfst „{jobs.KIND_LABELS[f['kind']]}“ selbst nicht ausführen.")
+    _, label, perm, _ = resolve_action(f["kind"], f["command"], f["params"])
+    if not user["acc"].has(perm):
+        raise ValueError(f"Du darfst „{label}“ selbst nicht ausführen.")
     if f["target"] not in all_targets():
         raise ValueError("Unbekanntes Ziel.")
     cron = scheduler.build(f["mode"], f["time"], f["days"], f["minute"], f["cron"])
-    command = f["command"] if f["kind"] == "custom" else ""
+    command = f["command"] if f["kind"] in ("custom", "service") else json.dumps(f["params"]) if f["params"] is not None else ""
     if sid is None:
         sid = db.x("INSERT INTO schedules(name, kind, command, target, cron, owner_id, created) VALUES (?,?,?,?,?,?,?)",
                    f["name"], f["kind"], command, f["target"], cron, user["id"], time.time())
@@ -736,7 +797,8 @@ async def roles_page(request: Request, user=Depends(require("users.manage"))):
     roles = [{**dict(r), "perms": list(rbac.PERMISSIONS) if r["builtin"] else json.loads(r["permissions"]),
               "groups": role_groups.get(r["id"], set()), "ldap": ldap_map.get(r["id"], []), "users": users.get(r["id"], 0)}
              for r in db.q("SELECT * FROM roles ORDER BY builtin DESC, name")]
-    return render(request, "roles.html", user, roles=roles, groups=groups,
+    tpl_labels = {t["key"]: f"Vorlage „{t['name']}“" for t in command_templates()}
+    return render(request, "roles.html", user, roles=roles, groups=groups, tpl_labels=tpl_labels,
                   group_names={g["id"]: g["name"] for g in groups})
 
 
@@ -746,7 +808,7 @@ def _save_role(rid, name, description, perms, scope, group_ids, ldap_groups):
         raise ValueError("Name fehlt.")
     if db.q1("SELECT 1 FROM roles WHERE lower(name)=lower(?) AND id IS NOT ?", name, rid):
         raise ValueError("Eine Rolle mit diesem Namen existiert bereits.")
-    perms = [p for p in rbac.PERMISSIONS if p in perms]
+    perms = [p for p in rbac.PERMISSIONS if p in perms] + [t["key"] for t in command_templates() if t["key"] in perms]
     all_devices = int(scope != "groups")
     if rid is None:
         rid = db.x("INSERT INTO roles(name, description, permissions, all_devices) VALUES (?,?,?,?)",
@@ -801,6 +863,54 @@ async def role_delete(request: Request, rid: int, user=Depends(require("users.ma
     db.x("DELETE FROM roles WHERE id=? AND builtin=0", rid)
     flash(request, "Rolle gelöscht.")
     return back("/roles")
+
+
+# ---------- command templates ----------
+
+@app.get("/templates")
+async def templates_page(request: Request, user=Depends(require("templates.manage"))):
+    return render(request, "command_templates.html", user)
+
+
+def _save_template(tid, name, description, command, user):
+    name, command = " ".join(name.split()), command.strip().replace("\r\n", "\n")
+    if not name or not command:
+        raise ValueError("Name und Befehl angeben.")
+    if tid is None:
+        return db.x("INSERT INTO command_templates(name, description, command, updated_by, updated) VALUES (?,?,?,?,?)",
+                    name, description.strip(), command, user["username"], time.time())
+    db.x("UPDATE command_templates SET name=?, description=?, command=?, updated_by=?, updated=? WHERE id=?",
+         name, description.strip(), command, user["username"], time.time(), tid)
+    return tid
+
+
+@app.post("/templates")
+async def template_create(request: Request, user=Depends(require("templates.manage")), name: str = Form(""),
+                          description: str = Form(""), command: str = Form("")):
+    try:
+        _save_template(None, name, description, command, user)
+        flash(request, f"Vorlage „{name.strip()}“ angelegt. Unter Rollen freigeben, wer sie ausführen darf.")
+    except ValueError as e:
+        flash(request, str(e), "error")
+    return back("/templates")
+
+
+@app.post("/templates/{tid}")
+async def template_update(request: Request, tid: int, user=Depends(require("templates.manage")), name: str = Form(""),
+                          description: str = Form(""), command: str = Form("")):
+    try:
+        _save_template(tid, name, description, command, user)
+        flash(request, "Vorlage gespeichert.")
+    except ValueError as e:
+        flash(request, str(e), "error")
+    return back("/templates")
+
+
+@app.post("/templates/{tid}/delete")
+async def template_delete(request: Request, tid: int, user=Depends(require("templates.manage"))):
+    db.x("DELETE FROM command_templates WHERE id=?", tid)
+    flash(request, "Vorlage gelöscht.")
+    return back("/templates")
 
 
 # ---------- device groups ----------

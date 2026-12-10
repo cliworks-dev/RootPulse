@@ -131,6 +131,34 @@ def test_vercmp():
     assert inventory.vercmp("1.02", "1.2") == 0 and inventory.vercmp("0:1.0", "1.0") == 0
 
 
+def test_services():
+    f = inventory.parse("\n".join([
+        "==services==",
+        "cron.service      loaded    active   running Regular background program processing daemon",
+        "● nginx.service   loaded    failed   failed  A high performance web server",
+        "ghost.service     not-found inactive dead    ghost.service",
+        "==service_files==",
+        "cron.service      enabled   enabled", "nginx.service enabled enabled", "rsync.service disabled enabled",
+        "getty@.service    enabled   enabled", "systemd-journald.service static -",
+    ]))
+    assert [s["name"] for s in f["services"]] == ["cron.service", "nginx.service", "rsync.service"]
+    assert f["services"][1] == {"name": "nginx.service", "description": "A high performance web server",
+                                "active": "failed", "sub": "failed", "enabled": "enabled"}
+    assert f["services"][2]["active"] == "inactive" and f["services"][2]["enabled"] == "disabled"
+    assert f["services_failed"] == 1 and inventory.parse("")["services"] is None
+
+    assert inventory.service_command("restart nginx.service").startswith("systemctl restart nginx.service;")
+    for bad in ["restart nginx.service; rm -rf /", "restart nginx", "kill nginx.service", "restart -H.service",
+                "restart $(id).service", "restart a b.service", "restart  nginx.service", ""]:
+        assert inventory.service_command(bad) is None, bad
+    out = ("Job for nginx.service failed.\r\n● nginx.service - A high performance web server\r\n==svc==\r\n"
+           "Id=nginx.service\r\nDescription=A high performance web server\r\nActiveState=active\r\n"
+           "SubState=running\r\nUnitFileState=enabled\r\n")
+    assert inventory.service_state(out) == {"name": "nginx.service", "description": "A high performance web server",
+                                            "active": "active", "sub": "running", "enabled": "enabled"}
+    assert inventory.service_state("echo ==svc== in the command echo only") is None
+
+
 def test_update_available():
     updater.latest.clear()
     assert not updater.update_available()

@@ -64,6 +64,7 @@
               {% if d.facts.updates %}<span>{{ d.facts.updates }} Updates</span>{% endif %}
               {% if d.facts.security_updates %}<span class="text-rose-500">{{ d.facts.security_updates }} Sicherheit</span>{% endif %}
               {% if d.facts.reboot_required %}<span class="text-amber-500">Neustart nötig</span>{% endif %}
+              {% if d.facts.services_failed %}<span class="text-rose-500">{{ d.facts.services_failed }} Dienst{{ "e" if d.facts.services_failed != 1 }} fehlgeschlagen</span>{% endif %}
             </span>
           </span>
           {{ pill(d.state, 'data-device-pill="%d"'|format(d.id)) }}

@@ -17,12 +17,14 @@ PERMISSIONS = {
     "action.update": ("Paketlisten aktualisieren (apt update / dnf makecache)", True),
     "action.upgrade": ("System-Upgrade", True),
     "action.reboot": ("Neustart", True),
+    "action.service": ("Dienste starten, stoppen, neu starten, (de)aktivieren", True),
     "action.custom": ("Eigene Befehle als root ausführen", True),
     "action.answer": ("Rückfragen beantworten", True),
     "action.cancel": ("Aktionen abbrechen", True),
     "device.edit": ("Geräte bearbeiten, löschen, Host-Key zurücksetzen", True),
     "device.create": ("Geräte anlegen", False),
     "groups.manage": ("Gerätegruppen verwalten", False),
+    "templates.manage": ("Befehlsvorlagen verwalten (laufen als root)", False),
     "schedules.manage": ("Zeitpläne verwalten (laufen mit den Rechten des Speichernden)", False),
     "users.manage": ("Benutzer und Rollen verwalten", False),
     "ldap.manage": ("LDAP-Anbindung konfigurieren", False),
@@ -31,9 +33,9 @@ PERMISSIONS = {
 }
 PERMISSION_SECTIONS = [
     ("Geräte", ["device.view", "device.edit", "device.create"]),
-    ("Aktionen", ["action.inventory", "action.update", "action.upgrade", "action.reboot", "action.custom",
-                  "action.answer", "action.cancel"]),
-    ("Verwaltung", ["groups.manage", "schedules.manage", "users.manage", "ldap.manage", "system.update", "system.backup"]),
+    ("Aktionen", ["action.inventory", "action.update", "action.upgrade", "action.reboot", "action.service",
+                  "action.custom", "action.answer", "action.cancel"]),
+    ("Verwaltung", ["groups.manage", "templates.manage", "schedules.manage", "users.manage", "ldap.manage", "system.update", "system.backup"]),
 ]
 DEVICE_PERMS = [p for p, (_, scoped) in PERMISSIONS.items() if scoped]
 
@@ -45,6 +47,11 @@ SEED_ROLES = [
       "action.answer", "action.cancel"], 0),
     ("Nur lesen", "Geräte, Inventar und Aktionslog ansehen.", ["device.view"], 0),
 ]
+
+
+def template_key(template_id: int) -> str:
+    """Each command template is its own device-scoped permission."""
+    return f"tpl:{template_id}"
 
 
 def seed():
@@ -87,14 +94,16 @@ class Access:
         for r in db.q(f"SELECT rg.role_id, m.device_id FROM role_device_groups rg "
                       f"JOIN device_group_members m ON m.group_id=rg.group_id WHERE rg.role_id IN ({marks})", *role_ids):
             members.setdefault(r[0], set()).add(r[1])
+        templates = [template_key(r[0]) for r in db.q("SELECT id FROM command_templates")]
         for role in db.q(f"SELECT * FROM roles WHERE id IN ({marks})", *role_ids):
-            perms = list(PERMISSIONS) if role["builtin"] else json.loads(role["permissions"])
+            perms = list(PERMISSIONS) + templates if role["builtin"] else json.loads(role["permissions"])
             devices = None if role["all_devices"] or role["builtin"] else members.get(role["id"], set())
             for p in perms:
-                if p not in PERMISSIONS:
+                if p not in PERMISSIONS and p not in templates:
                     continue
-                self._grant(p, devices if PERMISSIONS[p][1] else None)
-                if PERMISSIONS[p][1]:  # any device permission implies seeing those devices
+                scoped = PERMISSIONS[p][1] if p in PERMISSIONS else True
+                self._grant(p, devices if scoped else None)
+                if scoped:  # any device permission implies seeing those devices
                     self._grant("device.view", devices)
 
     def _grant(self, perm, devices):
