@@ -28,6 +28,8 @@
   "message": '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
   "layers": '<path d="m12 2 10 5-10 5L2 7Z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/>',
   "lock": '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  "clock": '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  "play": '<path d="m6 3 14 9-14 9Z"/>',
   "pause": '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
 } %}
 
@@ -100,35 +102,40 @@
 </form>
 {%- endmacro %}
 
-{% macro mass_action_form(targets, counts, preset_target="all") -%}
+{% macro action_fields(targets, counts, kind=None, target="all", command="", allow_empty=False) -%}
+<div>
+  <div class="label">Aktion</div>
+  <div class="mt-2 grid gap-2 sm:grid-cols-2">
+    {% for k, ic in [("inventory", "refresh"), ("update", "download"), ("upgrade", "upgrade"), ("reboot", "power"), ("custom", "terminal")] if has("action." ~ k) or k == kind %}
+    <label class="choice">
+      <input type="radio" name="kind" value="{{ k }}" class="sr-only" {{ "checked" if k == kind or (not kind and loop.first) }}>
+      <span class="choice-icon">{{ icon(ic) }}</span><span class="text-sm font-medium">{{ KINDS[k] }}</span>
+    </label>
+    {% endfor %}
+  </div>
+  <textarea name="command" rows="3" class="input mass-command mt-2 font-mono text-[13px]" placeholder="Befehl für „Eigener Befehl“, läuft als root">{{ command }}</textarea>
+</div>
+<div>
+  <div class="label">Auf welchen Geräten?</div>
+  <div class="mt-2 grid gap-2">
+    {% for key, t in targets.items() %}
+    {% set off = not counts[key] and not allow_empty %}
+    <label class="choice justify-between {{ 'opacity-50' if off }}">
+      <span class="flex items-center gap-3">
+        <input type="radio" name="target" value="{{ key }}" class="check" {{ "checked" if key == target }} {{ "disabled" if off }}>
+        <span class="text-sm">{{ t[0] }}</span>
+      </span>
+      <span class="tab-count" title="passende Geräte jetzt">{{ counts[key] }}</span>
+    </label>
+    {% endfor %}
+  </div>
+  <p class="mt-2 text-xs text-zinc-500">Geräte mit bereits laufender Aktion werden übersprungen. Es laufen höchstens {{ PARALLEL }} SSH-Sitzungen gleichzeitig, der Rest wartet in der Warteschlange.</p>
+</div>
+{%- endmacro %}
+
+{% macro mass_action_form(targets, counts) -%}
 <form method="post" action="/actions" class="space-y-5" data-confirm="Die Massenaktion wird auf allen passenden Geräten gestartet.">
-  <div>
-    <div class="label">Aktion</div>
-    <div class="mt-2 grid gap-2 sm:grid-cols-2">
-      {% for kind, ic in [("inventory", "refresh"), ("update", "download"), ("upgrade", "upgrade"), ("reboot", "power"), ("custom", "terminal")] if has("action." ~ kind) %}
-      <label class="choice">
-        <input type="radio" name="kind" value="{{ kind }}" class="sr-only" {{ "checked" if loop.first }}>
-        <span class="choice-icon">{{ icon(ic) }}</span><span class="text-sm font-medium">{{ KINDS[kind] }}</span>
-      </label>
-      {% endfor %}
-    </div>
-    <textarea name="command" rows="3" class="input mass-command mt-2 font-mono text-[13px]" placeholder="Befehl für „Eigener Befehl“, läuft als root"></textarea>
-  </div>
-  <div>
-    <div class="label">Auf welchen Geräten?</div>
-    <div class="mt-2 grid gap-2">
-      {% for key, t in targets.items() %}
-      <label class="choice justify-between {{ 'opacity-50' if not counts[key] }}">
-        <span class="flex items-center gap-3">
-          <input type="radio" name="target" value="{{ key }}" class="check" {{ "checked" if key == preset_target }} {{ "disabled" if not counts[key] }}>
-          <span class="text-sm">{{ t[0] }}</span>
-        </span>
-        <span class="tab-count">{{ counts[key] }}</span>
-      </label>
-      {% endfor %}
-    </div>
-    <p class="mt-2 text-xs text-zinc-500">Geräte mit bereits laufender Aktion werden übersprungen. Es laufen höchstens {{ PARALLEL }} SSH-Sitzungen gleichzeitig, der Rest wartet in der Warteschlange.</p>
-  </div>
+  {{ action_fields(targets, counts) }}
   <div class="flex justify-end gap-2">
     <button type="button" class="btn btn-ghost" data-close>Abbrechen</button>
     <button class="btn btn-primary">{{ icon("send", "size-3.5") }} Massenaktion starten</button>

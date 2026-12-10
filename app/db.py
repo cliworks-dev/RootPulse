@@ -107,6 +107,21 @@ CREATE TABLE IF NOT EXISTS trusted_cas (
     added REAL NOT NULL,
     added_by TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS schedules (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    command TEXT NOT NULL DEFAULT '',
+    target TEXT NOT NULL,
+    cron TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    owner_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    next_run REAL,
+    last_run REAL,
+    last_result TEXT,
+    last_link TEXT,
+    created REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL

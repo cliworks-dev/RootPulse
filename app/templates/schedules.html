@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon, ts, field, modal, action_fields, check_row with context %}
+{% block title %}Zeitpläne{% endblock %}
+{% block content %}
+<div class="flex flex-wrap items-end justify-between gap-4">
+  <div>
+    <h1 class="page-title">Zeitpläne</h1>
+    <p class="page-sub">Aktionen automatisch ausführen – z.B. täglich Paketquellen aktualisieren. Zeitzone: {{ tz }}.</p>
+  </div>
+  <button type="button" class="btn btn-primary" data-open="schedule-new">{{ icon("plus") }} Zeitplan anlegen</button>
+</div>
+
+{% macro schedule_form(action, s=None) -%}
+{% set fv = s.form if s else {"mode": "daily", "time": "03:00"} %}
+<form method="post" action="{{ action }}" class="space-y-5">
+  {{ field("Name", "name", s.name if s, required=True, placeholder="z.B. Paketquellen täglich") }}
+  {{ action_fields(targets, counts, s.kind if s else "update", s.target if s else "all", s.command if s else "", allow_empty=True) }}
+  <div>
+    <div class="label">Wann?</div>
+    <div class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+      {% for mode, label in [("daily", "Täglich"), ("weekly", "Wöchentlich"), ("hourly", "Stündlich"), ("cron", "Cron")] %}
+      <label class="choice justify-center"><input type="radio" name="mode" value="{{ mode }}" class="sr-only" {{ "checked" if fv.mode == mode }}><span class="text-sm font-medium">{{ label }}</span></label>
+      {% endfor %}
+    </div>
+    <div class="when-days mt-3">
+      <div class="flex flex-wrap gap-1">
+        {% for d, label in [(1, "Mo"), (2, "Di"), (3, "Mi"), (4, "Do"), (5, "Fr"), (6, "Sa"), (0, "So")] %}
+        <label class="choice px-3 py-1.5"><input type="checkbox" name="days" value="{{ d }}" class="sr-only" {{ "checked" if d in (fv.days or (1,)) }}><span class="text-sm">{{ label }}</span></label>
+        {% endfor %}
+      </div>
+    </div>
+    <label class="when-time mt-3"><span class="label">Uhrzeit</span><input type="time" name="time" value="{{ fv.time or '03:00' }}" class="input mt-1.5 block w-40"></label>
+    <label class="when-minute mt-3"><span class="label">Zur Minute</span><input type="number" name="minute" min="0" max="59" value="{{ fv.minute or 0 }}" class="input mt-1.5 block w-40"></label>
+    <label class="when-cron mt-3">
+      <span class="label">Cron-Ausdruck <span class="font-normal text-zinc-500">(Minute Stunde Tag Monat Wochentag)</span></span>
+      <input name="cron" value="{{ fv.cron or '0 3 * * 1-5' }}" class="input mt-1.5 font-mono" placeholder="0 3 * * 1-5">
+    </label>
+  </div>
+  <p class="rounded-lg bg-zinc-500/5 p-3 text-xs text-zinc-500">Der Zeitplan läuft mit <b>deinen</b> Rechten – auch wenn ihn später jemand anderes ausführt. Wer ihn bearbeitet, wird zum neuen Besitzer. Verpasste Termine (RootPulse war aus) werden übersprungen.</p>
+  <div class="flex justify-end gap-2">
+    <button type="button" class="btn btn-ghost" data-close>Abbrechen</button>
+    <button class="btn btn-primary">{{ icon("check") }} Speichern</button>
+  </div>
+</form>
+{%- endmacro %}
+
+{% if schedules %}
+<div class="mt-8 card overflow-hidden">
+  <div class="overflow-x-auto">
+    <table class="table">
+      <thead><tr><th>Zeitplan</th><th>Wann</th><th>Nächster Lauf</th><th>Letzter Lauf</th><th class="w-40"></th></tr></thead>
+      <tbody>
+        {% for s in schedules %}
+        <tr class="{{ 'opacity-50' if not s.enabled }}">
+          <td>
+            <div class="font-medium">{{ s.name }}</div>
+            <div class="text-xs text-zinc-500">{{ KINDS[s.kind] }}{% if s.kind == "custom" %} <code class="font-mono">{{ s.command|truncate(30) }}</code>{% endif %} · {{ s.target_label }}
+              · {% if s.owner %}als {{ s.owner }}{% else %}<span class="text-rose-500">ohne Besitzer</span>{% endif %}</div>
+          </td>
+          <td class="text-sm">{{ s.when }}</td>
+          <td class="text-zinc-500">{% if s.enabled %}{{ ts(s.next_run) }}{% else %}pausiert{% endif %}</td>
+          <td class="max-w-xs text-xs text-zinc-500">
+            {% if s.last_run %}
+              {{ ts(s.last_run, "ago") }}
+              <div class="{{ 'text-rose-500' if not s.last_link }}">{% if s.last_link %}<a href="{{ s.last_link }}" class="text-indigo-500 hover:underline">{{ s.last_result }}</a>{% else %}{{ s.last_result }}{% endif %}</div>
+            {% else %}–{% endif %}
+          </td>
+          <td>
+            <div class="flex justify-end gap-1">
+              <form method="post" action="/schedules/{{ s.id }}/run" data-confirm="„{{ s.name }}“ wird jetzt sofort mit deinen Rechten ausgeführt.">
+                <button class="btn-icon" title="Jetzt ausführen">{{ icon("play") }}</button>
+              </form>
+              <form method="post" action="/schedules/{{ s.id }}/toggle">
+                <button class="btn-icon" title="{{ 'Pausieren' if s.enabled else 'Aktivieren' }}">{{ icon("pause" if s.enabled else "clock") }}</button>
+              </form>
+              <button type="button" class="btn-icon" data-open="schedule-{{ s.id }}" title="Bearbeiten">{{ icon("pencil") }}</button>
+              <form method="post" action="/schedules/{{ s.id }}/delete" data-confirm="Zeitplan „{{ s.name }}“ wird gelöscht.">
+                <button class="btn-icon text-rose-500" title="Löschen">{{ icon("trash") }}</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% for s in schedules %}{% call modal("schedule-%d"|format(s.id), "Zeitplan bearbeiten") %}{{ schedule_form("/schedules/%d"|format(s.id), s) }}{% endcall %}{% endfor %}
+{% else %}
+<div class="card empty mt-8 py-16">
+  <span class="grid size-12 place-items-center rounded-2xl bg-indigo-500/10 text-indigo-500">{{ icon("clock", "size-6") }}</span>
+  <p class="font-medium text-zinc-700 dark:text-zinc-200">Noch keine Zeitpläne</p>
+  <p>Zum Beispiel: täglich um 03:00 Paketquellen aktualisieren, sonntags Sicherheits-Updates installieren.</p>
+  <button type="button" class="btn btn-primary mt-2" data-open="schedule-new">{{ icon("plus") }} Zeitplan anlegen</button>
+</div>
+{% endif %}
+
+{% call modal("schedule-new", "Zeitplan anlegen") %}{{ schedule_form("/schedules") }}{% endcall %}
+{% endblock %}

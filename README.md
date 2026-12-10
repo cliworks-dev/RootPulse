@@ -17,6 +17,14 @@ oder *Fehler beim letzten Lauf*. Alternativ Geräte per Checkbox auswählen. Ger
 übersprungen; höchstens `ROOTPULSE_PARALLEL` (Standard 10) SSH-Sitzungen laufen gleichzeitig, der Rest wartet in der
 Warteschlange. Jede Massenaktion hat eine Fortschrittsseite mit Live-Zählern und „Alle abbrechen“.
 
+## Zeitpläne
+
+*Zeitpläne* führen Aktionen automatisch aus – täglich, wöchentlich (Wochentage wählbar), stündlich oder per
+Cron-Ausdruck, auf allen Geräten, einer Gerätegruppe oder z.B. nur auf Geräten mit Updates. Beispiele: täglich 03:00
+Paketquellen aktualisieren, sonntags Sicherheits-Updates installieren, danach „Neu starten, wo nötig“.
+Ein Zeitplan läuft mit den Rechten dessen, der ihn zuletzt gespeichert hat. Beschäftigte Geräte werden übersprungen,
+verpasste Termine (RootPulse war aus) nicht nachgeholt. Zeitzone über `ROOTPULSE_TZ` (Standard `Europe/Berlin`).
+
 ## Benutzer, Rollen und LDAP
 
 - **Rollen** bündeln Rechte: Geräte ansehen/bearbeiten/anlegen, jede Aktion einzeln (Inventar, apt update, Upgrade,

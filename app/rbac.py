@@ -23,6 +23,7 @@ PERMISSIONS = {
     "device.edit": ("Geräte bearbeiten, löschen, Host-Key zurücksetzen", True),
     "device.create": ("Geräte anlegen", False),
     "groups.manage": ("Gerätegruppen verwalten", False),
+    "schedules.manage": ("Zeitpläne verwalten (laufen mit den Rechten des Speichernden)", False),
     "users.manage": ("Benutzer und Rollen verwalten", False),
     "ldap.manage": ("LDAP-Anbindung konfigurieren", False),
     "system.update": ("RootPulse aktualisieren", False),
@@ -31,7 +32,7 @@ PERMISSION_SECTIONS = [
     ("Geräte", ["device.view", "device.edit", "device.create"]),
     ("Aktionen", ["action.inventory", "action.update", "action.upgrade", "action.reboot", "action.custom",
                   "action.answer", "action.cancel"]),
-    ("Verwaltung", ["groups.manage", "users.manage", "ldap.manage", "system.update"]),
+    ("Verwaltung", ["groups.manage", "schedules.manage", "users.manage", "ldap.manage", "system.update"]),
 ]
 DEVICE_PERMS = [p for p, (_, scoped) in PERMISSIONS.items() if scoped]
 

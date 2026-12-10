@@ -161,6 +161,39 @@ def test_fetch_chain_from_intercepting_server():
     assert chain[1].get("recommended") and not chain[0].get("recommended")
 
 
+def test_scheduler_cron():
+    from datetime import datetime
+    from app import scheduler as sch
+    tz = sch.TZ
+    at = lambda *a: datetime(*a, tzinfo=tz).timestamp()  # noqa: E731
+    fmt = lambda ts: datetime.fromtimestamp(ts, tz).strftime("%a %Y-%m-%d %H:%M")  # noqa: E731
+    base = at(2026, 12, 10, 10, 0)  # Thursday
+    assert fmt(sch.next_run("0 3 * * *", base)) == "Fri 2026-12-11 03:00"
+    assert fmt(sch.next_run("30 10 * * *", base)) == "Thu 2026-12-10 10:30"
+    assert fmt(sch.next_run("0 10 * * *", base)) == "Fri 2026-12-11 10:00"   # strictly after
+    assert fmt(sch.next_run("0 4 * * 0", base)) == "Sun 2026-12-13 04:00"
+    assert fmt(sch.next_run("0 4 * * 7", base)) == "Sun 2026-12-13 04:00"   # 7 = Sunday too
+    assert fmt(sch.next_run("*/15 * * * *", base)) == "Thu 2026-12-10 10:15"
+    assert fmt(sch.next_run("0 0 1 1 *", base)) == "Fri 2027-01-01 00:00"
+    assert fmt(sch.next_run("0 8 13 * 5", base)) == "Fri 2026-12-11 08:00"   # dom OR dow when both set
+    assert fmt(sch.next_run("0 2 29 2 *", base)) == "Tue 2028-02-29 02:00"
+    for bad in ["", "* * * *", "60 * * * *", "0 24 * * *", "x * * * *", "5-1 * * * *"]:
+        try:
+            sch.parse(bad)
+            raise AssertionError(bad)
+        except ValueError:
+            pass
+    assert sch.build("daily", "03:05", [], 0, "") == "5 3 * * *"
+    assert sch.build("weekly", "22:00", [5, 1, 1], 0, "") == "0 22 * * 1,5"
+    assert sch.build("hourly", "", [], 17, "") == "17 * * * *"
+    assert sch.build("cron", "", [], 0, " 0  3 * * 1-5 ") == "0 3 * * 1-5"
+    assert sch.describe("5 3 * * *") == "täglich um 03:05 Uhr"
+    assert sch.describe("0 22 * * 1,5") == "Mo, Fr um 22:00 Uhr"
+    assert sch.describe("17 * * * *") == "stündlich zur Minute 17"
+    assert sch.describe("0 3 * * 1-5") == "Cron: 0 3 * * 1-5"
+    assert sch.form_values("0 22 * * 1,5") == {"mode": "weekly", "time": "22:00", "days": {1, 5}}
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

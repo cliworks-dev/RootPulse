@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import crypto, db, jobs, ldap_auth, rbac, trust, updater
+from . import crypto, db, jobs, ldap_auth, rbac, scheduler, trust, updater
 
 BASE = Path(__file__).parent
 templates = Jinja2Templates(directory=BASE / "templates")
@@ -49,9 +49,12 @@ async def lifespan(app):
     rbac.seed()  # first start after the upgrade: every existing user becomes Administrator
     if created:
         db.x("INSERT OR IGNORE INTO user_roles(user_id, role_id) VALUES (?,?)", created, rbac.admin_role_id())
-    check_task = asyncio.create_task(updater.check_loop())
+    for s in db.q("SELECT id FROM schedules"):  # runs missed while down are skipped
+        scheduler.reschedule(s["id"])
+    tasks = [asyncio.create_task(updater.check_loop()), asyncio.create_task(scheduler.loop(run_schedule))]
     yield
-    check_task.cancel()
+    for t in tasks:
+        t.cancel()
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -369,9 +372,23 @@ def mass_ctx(devices: list[dict]) -> dict:
 async def action_start(request: Request, user=Depends(current_user), device_ids: list[int] = Form([]),
                        target: str = Form(""), kind: str = Form(...), command: str = Form("")):
     ref = urlparse(request.headers.get("referer", "")).path or "/devices"
-    if kind not in jobs.COMMANDS or (kind == "custom" and not command.strip()):
-        flash(request, "Bitte eine Aktion wählen (bei „Eigener Befehl“ mit Befehl).", "error")
+    res = launch(user, kind, command, device_ids, target)
+    if "error" in res:
+        flash(request, res["error"], "error")
         return back(ref)
+    if "aid" in res:
+        return back(f"/actions/{res['aid']}")
+    flash(request, res["summary"])
+    return back(f"/actions?batch={res['batch']}")
+
+
+def launch(user, kind: str, command: str, device_ids: list[int], target: str = "", skip_busy: bool = False,
+           actor: str | None = None) -> dict:
+    """Start an action on devices (or a target key) with the user's permissions. Shared by the UI and schedules.
+    Returns {"error"} or {"aid"} (single device) or {"batch", "count", "summary"}."""
+    command = command.strip()
+    if kind not in jobs.COMMANDS or (kind == "custom" and not command):
+        return {"error": "Bitte eine Aktion wählen (bei „Eigener Befehl“ mit Befehl)."}
     acc, perm = user["acc"], f"action.{kind}"
     targets = all_targets()
     if target in targets:
@@ -381,25 +398,24 @@ async def action_start(request: Request, user=Depends(current_user), device_ids:
     denied = sum(1 for d in device_ids if not acc.can(perm, d))
     device_ids = [d for d in device_ids if acc.can(perm, d)]
     if denied and not device_ids:
-        flash(request, f"Keine Berechtigung für „{jobs.KIND_LABELS[kind]}“ auf diesen Geräten.", "error")
-        return back(ref)
+        return {"error": f"Keine Berechtigung für „{jobs.KIND_LABELS[kind]}“ auf diesen Geräten."}
     skipped = 0
-    if len(device_ids) > 1:  # mass action: don't stack a second action onto busy devices
+    if len(device_ids) > 1 or skip_busy:  # mass action: don't stack a second action onto busy devices
         busy = jobs.active_device_ids()
         skipped = sum(1 for d in device_ids if d in busy)
         device_ids = [d for d in device_ids if d not in busy]
     if not device_ids:
-        flash(request, "Keine passenden Geräte" + (f" ({skipped} sind noch beschäftigt)." if skipped else "."), "error")
-        return back(ref)
-    if len(device_ids) == 1:
-        return back(f"/actions/{jobs.start(device_ids[0], kind, command.strip(), user['username'])}")
+        return {"error": "Keine passenden Geräte" + (f" ({skipped} sind noch beschäftigt)." if skipped else ".")}
+    actor = actor or user["username"]
+    if len(device_ids) == 1 and not skip_busy:
+        return {"aid": jobs.start(device_ids[0], kind, command, actor)}
     batch = secrets.token_hex(4)
     for did in device_ids:
-        jobs.start(did, kind, command.strip(), user["username"], batch)
-    flash(request, f"{jobs.KIND_LABELS[kind]} auf {len(device_ids)} Geräten gestartet"
-          + (f", {skipped} beschäftigte Geräte übersprungen" if skipped else "")
-          + (f", {denied} ohne Berechtigung übersprungen" if denied else "") + ".")
-    return back(f"/actions?batch={batch}")
+        jobs.start(did, kind, command, actor, batch)
+    return {"batch": batch, "count": len(device_ids),
+            "summary": f"{jobs.KIND_LABELS[kind]} auf {len(device_ids)} Gerät(en) gestartet"
+                       + (f", {skipped} beschäftigte übersprungen" if skipped else "")
+                       + (f", {denied} ohne Berechtigung übersprungen" if denied else "") + "."}
 
 
 @app.post("/actions/batch/{batch}/cancel")
@@ -455,6 +471,105 @@ async def action_cancel(request: Request, aid: int, user=Depends(current_user)):
     if not jobs.cancel(aid, user["username"]):
         flash(request, "Aktion läuft nicht mehr.", "error")
     return back(f"/actions/{aid}")
+
+
+# ---------- schedules ----------
+
+def run_schedule(s, user=None) -> tuple[str, str | None]:
+    """Run a schedule with its owner's current permissions (or `user` for "run now")."""
+    user = user or load_user(s["owner_id"])
+    if not user:
+        return "Übersprungen: Besitzer gelöscht oder gesperrt – Zeitplan neu speichern.", None
+    res = launch(user, s["kind"], s["command"], [], s["target"], skip_busy=True, actor=f"Zeitplan „{s['name']}“")
+    if "error" in res:
+        return f"Übersprungen: {res['error']}", None
+    return res["summary"], f"/actions?batch={res['batch']}"
+
+
+@app.get("/schedules")
+async def schedules_page(request: Request, user=Depends(require("schedules.manage"))):
+    targets = all_targets()
+    devices = devices_view(user["acc"])
+    counts = {key: sum(1 for d in devices if pred(d)) for key, (_, pred) in targets.items()}
+    owners = {u["id"]: u["username"] for u in db.q("SELECT id, username FROM users")}
+    schedules = [{**dict(s), "when": scheduler.describe(s["cron"]), "form": scheduler.form_values(s["cron"]),
+                  "owner": owners.get(s["owner_id"]), "target_label": targets.get(s["target"], ("(gelöschte Gruppe)",))[0]}
+                 for s in db.q("SELECT * FROM schedules ORDER BY enabled DESC, next_run")]
+    return render(request, "schedules.html", user, schedules=schedules, targets=targets, counts=counts,
+                  tz=str(scheduler.TZ))
+
+
+async def _schedule_form(request: Request):
+    f = await request.form()
+    return {"name": str(f.get("name", "")).strip(), "kind": str(f.get("kind", "")), "command": str(f.get("command", "")).strip(),
+            "target": str(f.get("target", "all")), "mode": str(f.get("mode", "daily")), "time": str(f.get("time", "")),
+            "days": [int(d) for d in f.getlist("days") if str(d).isdigit()], "minute": int(f.get("minute") or 0),
+            "cron": str(f.get("cron", ""))}
+
+
+def _save_schedule(user, sid, f):
+    if not f["name"]:
+        raise ValueError("Name fehlt.")
+    if f["kind"] not in jobs.COMMANDS or (f["kind"] == "custom" and not f["command"]):
+        raise ValueError("Bitte eine Aktion wählen (bei „Eigener Befehl“ mit Befehl).")
+    if not user["acc"].has(f"action.{f['kind']}"):
+        raise ValueError(f"Du darfst „{jobs.KIND_LABELS[f['kind']]}“ selbst nicht ausführen.")
+    if f["target"] not in all_targets():
+        raise ValueError("Unbekanntes Ziel.")
+    cron = scheduler.build(f["mode"], f["time"], f["days"], f["minute"], f["cron"])
+    command = f["command"] if f["kind"] == "custom" else ""
+    if sid is None:
+        sid = db.x("INSERT INTO schedules(name, kind, command, target, cron, owner_id, created) VALUES (?,?,?,?,?,?,?)",
+                   f["name"], f["kind"], command, f["target"], cron, user["id"], time.time())
+    else:  # the editor becomes the owner: a schedule never runs with more rights than whoever saved it last
+        db.x("UPDATE schedules SET name=?, kind=?, command=?, target=?, cron=?, owner_id=? WHERE id=?",
+             f["name"], f["kind"], command, f["target"], cron, user["id"], sid)
+    scheduler.reschedule(sid)
+
+
+@app.post("/schedules")
+async def schedule_create(request: Request, user=Depends(require("schedules.manage"))):
+    try:
+        _save_schedule(user, None, await _schedule_form(request))
+        flash(request, "Zeitplan angelegt.")
+    except ValueError as e:
+        flash(request, str(e), "error")
+    return back("/schedules")
+
+
+@app.post("/schedules/{sid}")
+async def schedule_update(request: Request, sid: int, user=Depends(require("schedules.manage"))):
+    try:
+        _save_schedule(user, sid, await _schedule_form(request))
+        flash(request, "Zeitplan gespeichert.")
+    except ValueError as e:
+        flash(request, str(e), "error")
+    return back("/schedules")
+
+
+@app.post("/schedules/{sid}/toggle")
+async def schedule_toggle(request: Request, sid: int, user=Depends(require("schedules.manage"))):
+    db.x("UPDATE schedules SET enabled=1-enabled WHERE id=?", sid)
+    scheduler.reschedule(sid)
+    return back("/schedules")
+
+
+@app.post("/schedules/{sid}/run")
+async def schedule_run(request: Request, sid: int, user=Depends(require("schedules.manage"))):
+    s = db.q1("SELECT * FROM schedules WHERE id=?", sid)
+    if not s:
+        return back("/schedules")
+    result, link = run_schedule(s, user)  # "run now" uses the clicking user's rights
+    db.x("UPDATE schedules SET last_run=?, last_result=?, last_link=? WHERE id=?", time.time(), result, link, sid)
+    flash(request, result, "success" if link else "error")
+    return back(link or "/schedules")
+
+
+@app.post("/schedules/{sid}/delete")
+async def schedule_delete(request: Request, sid: int, user=Depends(require("schedules.manage"))):
+    db.x("DELETE FROM schedules WHERE id=?", sid)
+    flash(request, "Zeitplan gelöscht.")
+    return back("/schedules")
 
 
 # ---------- users ----------

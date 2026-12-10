@@ -119,6 +119,12 @@
   .mass-command { @apply hidden; }
   form:has([name="kind"][value="custom"]:checked) .mass-command { @apply block; }
   form:has([name="scope"][value="all"]:checked) .scope-groups { @apply hidden; }
+  .when-time, .when-days, .when-minute, .when-cron { @apply hidden; }
+  form:has([name="mode"][value="daily"]:checked) .when-time,
+  form:has([name="mode"][value="weekly"]:checked) .when-time,
+  form:has([name="mode"][value="weekly"]:checked) .when-days,
+  form:has([name="mode"][value="hourly"]:checked) .when-minute,
+  form:has([name="mode"][value="cron"]:checked) .when-cron { @apply block; }
 
   .action-tile {
     @apply flex cursor-pointer items-center gap-3 rounded-2xl border border-zinc-200/80 bg-white/80 p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-indigo-500/40 hover:shadow-md active:scale-[.98] dark:border-white/[.06] dark:bg-zinc-900/60;
