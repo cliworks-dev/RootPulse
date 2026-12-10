@@ -19,7 +19,7 @@
     <span class="text-sm"><b id="bulk-count">0</b> ausgewählt</span>
     <span class="mx-1 h-5 w-px bg-zinc-300 dark:bg-white/10"></span>
     {% if has("action.inventory") %}<button class="btn btn-ghost btn-sm" name="kind" value="inventory" data-bulk>{{ icon("refresh") }} Inventar</button>{% endif %}
-    {% if has("action.update") %}<button class="btn btn-ghost btn-sm" name="kind" value="update" data-bulk>{{ icon("download") }} apt update</button>{% endif %}
+    {% if has("action.update") %}<button class="btn btn-ghost btn-sm" name="kind" value="update" data-bulk>{{ icon("download") }} Paketlisten</button>{% endif %}
     {% if has("action.upgrade") %}<button class="btn btn-ghost btn-sm" name="kind" value="upgrade" data-bulk data-confirm="Auf allen ausgewählten Geräten wird ein System-Upgrade gestartet.">{{ icon("upgrade") }} Upgrade</button>{% endif %}
     {% if has("action.custom") %}<button type="button" class="btn btn-ghost btn-sm" data-open="custom-cmd" data-bulk>{{ icon("terminal") }} Befehl</button>{% endif %}
     {% if has("action.reboot") %}<button class="btn btn-ghost btn-sm text-rose-500" name="kind" value="reboot" data-bulk data-confirm="Alle ausgewählten Geräte werden neu gestartet.">{{ icon("power") }} Neustart</button>{% endif %}

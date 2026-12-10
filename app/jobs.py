@@ -10,9 +10,12 @@ from . import crypto, db, inventory, ssh
 
 COMMANDS = {
     "inventory": ("Inventar aktualisieren", inventory.SCRIPT),
-    "update": ("Paketlisten aktualisieren", "apt-get update"),
-    # -y only confirms the main question; dpkg conffile prompts still reach the UI on purpose.
-    "upgrade": ("System-Upgrade", "apt-get update && apt-get -y dist-upgrade"),
+    "update": ("Paketlisten aktualisieren",
+               "if command -v apt-get >/dev/null 2>&1; then apt-get update; else dnf makecache --refresh; fi"),
+    # -y only confirms the main question; dpkg conffile prompts still reach the UI on purpose
+    # (dnf keeps changed configs and writes .rpmnew instead of asking).
+    "upgrade": ("System-Upgrade", "if command -v apt-get >/dev/null 2>&1; then apt-get update && apt-get -y dist-upgrade; "
+                                  "else dnf -y upgrade --refresh; fi"),
     "reboot": ("Neustart", "nohup sh -c 'sleep 2; systemctl reboot' >/dev/null 2>&1 &"),
     "custom": ("Eigener Befehl", None),
 }

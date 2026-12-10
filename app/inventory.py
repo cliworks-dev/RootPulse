@@ -12,18 +12,55 @@ echo "==cpus=="; nproc
 echo "==mem=="; free -b 2>/dev/null | awk '/^Mem:/{print $2" "$7}'
 echo "==disk=="; df -B1 --output=size,avail / 2>/dev/null | tail -1
 echo "==ip=="; ip -brief addr 2>/dev/null | grep -v '^lo '
+if command -v apt-get >/dev/null 2>&1; then
 echo "==installed=="; dpkg-query -W -f '${Package}\t${Version}\t${Architecture}\t${Installed-Size}\t${binary:Summary}\n' 2>/dev/null
 echo "==upgradable=="; apt-get -s -o Debug::NoLocking=1 dist-upgrade 2>/dev/null | grep '^Inst '
 echo "==held=="; apt-mark showhold 2>/dev/null
 echo "==reboot=="; [ -f /var/run/reboot-required ] && echo yes || echo no
 echo "==reboot_pkgs=="; cat /var/run/reboot-required.pkgs 2>/dev/null
 echo "==needrestart=="; command -v needrestart >/dev/null && needrestart -b 2>/dev/null
+elif command -v dnf >/dev/null 2>&1; then
+export LC_ALL=C
+echo "==installed=="; rpm -qa --qf '%{NAME}\t%|EPOCH?{%{EPOCH}:}:{}|%{VERSION}-%{RELEASE}\t%{ARCH}\t%{SIZE}\t%{SUMMARY}\n' 2>/dev/null | grep -v '^gpg-pubkey' | awk -F'\t' -v OFS='\t' '{$4=int($4/1024)}1'
+echo "==rpm_updates=="; dnf -q check-update 2>/dev/null; echo "rc=$?"
+echo "==rpm_security=="; dnf -q updateinfo list --security 2>/dev/null
+echo "==rpm_held=="; dnf -q versionlock list 2>/dev/null
+echo "==rpm_reboot=="; dnf -q needs-restarting -r 2>/dev/null
+echo "==rpm_services=="; dnf -q needs-restarting -s 2>/dev/null
+fi
 true
 """.strip()
 
 # Inst libssl3 [3.0.11-1~deb12u1] (3.0.11-1~deb12u2 Debian-Security:12/stable-security [amd64])
 _INST_RE = re.compile(r"^Inst (\S+) (?:\[(\S+)\] )?\((\S+) (.*?)(?: \[[^\]]*\])?\)")
 KSTA = {2: "ABI-kompatibles Kernel-Update ausstehend", 3: "Neue Kernel-Version installiert"}
+
+
+def _rpm_name(nevra: str) -> str:
+    """'openssl-1:3.0.7-27.el9.x86_64' or 'openssl-1:3.0.7-27.el9.*' -> 'openssl'."""
+    return nevra.rsplit(".", 1)[0].rsplit("-", 2)[0]
+
+
+def _rpm_updates(lines, installed) -> list | None:
+    """`dnf -q check-update` (exit 100 = updates, 0 = none). Long names wrap onto their own line."""
+    if not any(l in ("rc=0", "rc=100") for l in lines):
+        return None  # dnf failed (e.g. no network): unknown, not "0 updates"
+    current = {p["name"]: p["version"] for p in installed}
+    updates, pending = [], None
+    for line in lines:
+        if line.startswith("Obsoleting"):
+            break
+        t = line.split()
+        if len(t) == 1 and not line.startswith("rc="):
+            pending = t[0]
+            continue
+        if pending and len(t) == 2:
+            t = [pending] + t
+        pending = None
+        if len(t) == 3 and "." in t[0] and not line.startswith("Security:"):
+            name = t[0].rsplit(".", 1)[0]
+            updates.append({"name": name, "from": current.get(name), "to": t[1], "source": t[2], "security": False})
+    return updates
 
 
 def _int(lines, idx=0):
@@ -59,7 +96,12 @@ def parse(text: str) -> dict:
             installed.append({"name": parts[0], "version": parts[1], "arch": parts[2],
                               "size_kb": int(parts[3]) if parts[3].isdigit() else None, "summary": parts[4]})
 
-    upgradable = []
+    upgradable = _rpm_updates(sections["rpm_updates"], installed) if "rpm_updates" in sections else None
+    security = {_rpm_name(l.split()[-1]) for l in sections.get("rpm_security", [])}
+    for u in upgradable or []:
+        u["security"] = u["name"] in security
+    if "upgradable" in sections:
+        upgradable = []
     for line in sections.get("upgradable", []):
         m = _INST_RE.match(line)
         if m:
@@ -69,11 +111,15 @@ def parse(text: str) -> dict:
     # Why a reboot is needed: flag file (+ package list), running vs. newest installed kernel, needrestart.
     kernel, kernel_latest = first("kernel"), first("kernel_latest")
     nr = dict(l.split(": ", 1) for l in sections.get("needrestart", []) if ": " in l)
-    reboot_pkgs = sorted(set(sections.get("reboot_pkgs", [])))
+    rpm_reboot = sections.get("rpm_reboot", [])
+    reboot_pkgs = sorted(set(sections.get("reboot_pkgs", []) + [l[2:] for l in rpm_reboot if l.startswith("* ")]))
     reasons = []
     if first("reboot") == "yes":
         reasons.append("Das System hat einen Neustart angefordert (/var/run/reboot-required)"
                        + (f", ausgelöst durch: {', '.join(reboot_pkgs)}" if reboot_pkgs else "") + ".")
+    if any("Reboot is required" in l for l in rpm_reboot):
+        reasons.append("needs-restarting: Seit dem Start aktualisiert"
+                       + (f": {', '.join(reboot_pkgs)}" if reboot_pkgs else "") + ".")
     if kernel and kernel_latest and kernel != kernel_latest:
         reasons.append(f"Es läuft Kernel {kernel}, installiert ist aber bereits {kernel_latest}.")
     ksta = int(nr["NEEDRESTART-KSTA"]) if nr.get("NEEDRESTART-KSTA", "").isdigit() else 0
@@ -98,13 +144,17 @@ def parse(text: str) -> dict:
         "ips": [" ".join(l.split()[2:]) for l in sections.get("ip", []) if len(l.split()) > 2],
         "packages": len(installed) if "installed" in sections else None,
         "installed": installed,
-        "upgradable": upgradable,
-        "updates": len(upgradable) if "upgradable" in sections else None,
-        "security_updates": sum(u["security"] for u in upgradable) if "upgradable" in sections else None,
-        "held": sections.get("held", []),
+        "pkg_manager": "dnf" if "rpm_updates" in sections else "apt" if "upgradable" in sections else None,
+        "upgradable": upgradable or [],
+        "updates": len(upgradable) if upgradable is not None else None,
+        "security_updates": sum(u["security"] for u in upgradable) if upgradable is not None else None,
+        "held": sections.get("held", []) + [l.split(":", 1)[1].strip() if l.startswith("Package name:") else _rpm_name(l)
+                                            for l in sections.get("rpm_held", [])
+                                            if not l.startswith(("!", "#")) and ("-" in l or l.startswith("Package name:"))],
         "reboot_required": bool(reasons),
         "reboot_reasons": reasons,
         "reboot_pkgs": reboot_pkgs,
         "services_restart": [l.split(": ", 1)[1] for l in sections.get("needrestart", [])
-                             if l.startswith("NEEDRESTART-SVC: ")],
+                             if l.startswith("NEEDRESTART-SVC: ")]
+                            + [l for l in sections.get("rpm_services", []) if l.endswith(".service")],
     }

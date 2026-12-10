@@ -1,5 +1,5 @@
 # Development (picked up automatically when present next to docker-compose.yml):
-# builds locally instead of pulling, plus a Debian test device (`--profile test`).
+# builds locally instead of pulling, plus a Debian and a Rocky Linux test device (`--profile test`).
 services:
   rootpulse:
     build: .
@@ -8,3 +8,8 @@ services:
   testdevice:
     profiles: [test]
     build: testdevice
+
+  # Rocky Linux 9 (RHEL family, dnf): Host "testdevice-rhel", Port 22, admin/admin, root/rootpw
+  testdevice-rhel:
+    profiles: [test]
+    build: testdevice-rhel

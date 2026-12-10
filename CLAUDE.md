@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-RootPulse is a Linux MDM for Debian/Ubuntu hosts, managed over SSH. It is a single FastAPI process with a server-rendered UI (Jinja2 + Tailwind + vanilla JS) and SQLite, shipped as one Docker image. The UI text and log messages are in German.
+RootPulse is a Linux MDM for Debian/Ubuntu and RHEL-family (dnf) hosts, managed over SSH. It is a single FastAPI process with a server-rendered UI (Jinja2 + Tailwind + vanilla JS) and SQLite, shipped as one Docker image. The UI text and log messages are in German.
 
 ## Commands
 
@@ -20,8 +20,8 @@ ROOTPULSE_SECRET=devsecret1234567890 ROOTPULSE_DB=./dev.db ROOTPULSE_ADMIN_PASSW
 # Inter font are gitignored, so you must build them before the UI looks right.
 tailwindcss -i app/static/input.css -o app/static/app.css --minify
 
-# Docker dev: docker-compose.override.yml is auto-merged; it builds locally and adds a Debian test host
-docker compose --profile test up -d --build   # test host: "testdevice", admin/admin, root/rootpw
+# Docker dev: docker-compose.override.yml is auto-merged; it builds locally and adds a Debian and a Rocky Linux test host
+docker compose --profile test up -d --build   # test hosts: "testdevice" (Debian), "testdevice-rhel" (Rocky 9); admin/admin, root/rootpw
 
 # Release: a tag triggers .github/workflows/release.yml
 # (tests → multi-arch image to ghcr.io/cliworks-dev/rootpulse:<ver>+latest → GitHub release)
@@ -71,6 +71,8 @@ The markers are split by `""` so the echoed input never matches the real output.
 **Backup/restore (`main.backup_download`, `main.restore_db`).** The download is a `conn.backup()` snapshot of the whole DB. A restore validates the upload (quick_check, core tables, one device password must decrypt with the current secret), copies it over the live connection with `src.backup(db.conn)`, then runs `prepare_db()` (the same startup steps as `lifespan`) and writes a new `settings.session_epoch`. Sessions carry the epoch from login, and `session_user()` rejects a mismatch, because user ids from before the restore may belong to someone else.
 
 **Inventory.** `app/inventory.py` holds a shell script that prints `==section==` headers plus a parser. The parsed facts are stored as JSON in `devices.facts_json`. That includes the upgradable packages from `apt-get -s dist-upgrade`, held packages, and the reboot reasons: the reboot-required flag and its `.pkgs` file, running vs. newest kernel in `/boot`, and `needrestart -b`. The full `dpkg-query` package list is popped from the facts and stored in the `device_packages` table inside one explicit transaction, because the connection is in autocommit mode. A successful `upgrade` automatically queues an `inventory` action.
+
+RHEL family: the script branches on `command -v apt-get`, else `dnf`. The dnf branch runs with `LC_ALL=C` and emits `rpm_*` sections: `dnf check-update` (with `rc=`, since exit 1 means unknown rather than zero updates; wrapped long names are joined), `updateinfo --security`, `versionlock`, and `needs-restarting -r/-s`. `pkg_manager` in the facts says which branch ran. The `update`/`upgrade` commands in `jobs.COMMANDS` branch the same way at runtime.
 
 **Audit log survives device deletion.** `actions` stores `device_name` and `username` as text, and `device_id` is `ON DELETE SET NULL`.
 

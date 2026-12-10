@@ -14,7 +14,7 @@ from . import db
 PERMISSIONS = {
     "device.view": ("Geräte, Inventar und Aktionslog ansehen", True),
     "action.inventory": ("Inventar aktualisieren", True),
-    "action.update": ("Paketlisten aktualisieren (apt update)", True),
+    "action.update": ("Paketlisten aktualisieren (apt update / dnf makecache)", True),
     "action.upgrade": ("System-Upgrade", True),
     "action.reboot": ("Neustart", True),
     "action.custom": ("Eigene Befehle als root ausführen", True),

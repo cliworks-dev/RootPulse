@@ -71,6 +71,57 @@ def test_inventory_parse():
     assert inventory.parse("")["updates"] is None
 
 
+def test_inventory_parse_dnf():
+    out = "\n".join([
+        "==os==", 'PRETTY_NAME="Rocky Linux 9.4 (Blue Onyx)"', "ID=rocky", 'VERSION_ID="9.4"',
+        "==kernel==", "5.14.0-427.13.1.el9_4.x86_64", "==kernel_latest==", "5.14.0-427.16.1.el9_4.x86_64",
+        "==installed==",
+        "openssl\t1:3.0.7-27.el9\tx86_64\t1712\tUtilities from the general purpose cryptography library with TLS implementation",
+        "kernel\t5.14.0-427.13.1.el9_4\tx86_64\t0\tThe Linux kernel",
+        "kernel\t5.14.0-427.16.1.el9_4\tx86_64\t0\tThe Linux kernel",
+        "nginx\t1:1.20.1-14.el9_2.1\tx86_64\t48\tA high performance web server",
+        "==rpm_updates==",
+        "",
+        "kernel.x86_64                     5.14.0-427.18.1.el9_4                 baseos",
+        "openssl.x86_64                    1:3.0.7-28.el9_4                      baseos",
+        "python3-very-long-package-name-that-wraps.noarch",
+        "                                  2.1-3.el9                             appstream",
+        "Security: kernel-core-5.14.0-427.16.1.el9_4.x86_64 is an installed security update",
+        "Security: kernel-core-5.14.0-427.13.1.el9_4.x86_64 is the currently running version",
+        "Obsoleting Packages",
+        "grub2-tools.x86_64                1:2.06-80.el9                         baseos",
+        "    grub2-tools.x86_64            1:2.06-77.el9                         @anaconda",
+        "rc=100",
+        "==rpm_security==",
+        "RLSA-2024:3306 Moderate/Sec.  openssl-1:3.0.7-28.el9_4.x86_64",
+        "==rpm_held==", "nginx-1:1.20.1-14.el9_2.1.*",
+        "==rpm_reboot==",
+        "Core libraries or services have been updated since boot-up:",
+        "  * kernel", "  * glibc", "",
+        "Reboot is required to fully utilize these updates.",
+        "More information: https://access.redhat.com/solutions/27943",
+        "==rpm_services==", "sshd.service", "NetworkManager.service",
+    ])
+    f = inventory.parse(out)
+    assert f["os_id"] == "rocky" and f["pkg_manager"] == "dnf"
+    assert f["installed"][0] == {"name": "openssl", "version": "1:3.0.7-27.el9", "arch": "x86_64", "size_kb": 1712,
+                                 "summary": "Utilities from the general purpose cryptography library with TLS implementation"}
+    assert [u["name"] for u in f["upgradable"]] == ["kernel", "openssl", "python3-very-long-package-name-that-wraps"]
+    assert f["upgradable"][0]["from"] == "5.14.0-427.16.1.el9_4"  # newest installed kernel
+    assert f["upgradable"][1] == {"name": "openssl", "from": "1:3.0.7-27.el9", "to": "1:3.0.7-28.el9_4",
+                                  "source": "baseos", "security": True}
+    assert f["upgradable"][2]["to"] == "2.1-3.el9" and f["upgradable"][2]["from"] is None
+    assert f["updates"] == 3 and f["security_updates"] == 1 and f["held"] == ["nginx"]
+    assert f["reboot_required"] and f["reboot_pkgs"] == ["glibc", "kernel"]
+    assert "needs-restarting" in f["reboot_reasons"][0] and "427.16.1" in f["reboot_reasons"][1]
+    assert f["services_restart"] == ["sshd.service", "NetworkManager.service"]
+
+    clean = inventory.parse("==rpm_updates==\nrc=0\n==rpm_reboot==\nReboot should not be necessary.\n")
+    assert clean["updates"] == 0 and not clean["reboot_required"]
+    offline = inventory.parse("==rpm_updates==\nrc=1\n")
+    assert offline["updates"] is None and offline["upgradable"] == []
+
+
 def test_update_available():
     updater.latest.clear()
     assert not updater.update_available()

@@ -1,11 +1,15 @@
 # RootPulse – Linux-MDM über SSH
 
-Zentrale Verwaltung von Debian/Ubuntu-Geräten: Updates anstoßen, Versionen & Gerätedetails einsehen,
+Zentrale Verwaltung von Debian/Ubuntu- und Red-Hat-Geräten (RHEL 8+, Rocky, AlmaLinux, CentOS Stream, Fedora): Updates anstoßen, Versionen & Gerätedetails einsehen,
 eigene Befehle als root ausführen. Alles läuft über SSH in einer PTY, je nach Gerät auf einem von drei Wegen:
 
 - **su:** Login als normaler User → `su -` mit Root-Passwort
 - **sudo:** Haken „Benutzer hat sudo-Rechte“ → `sudo -i` mit dem Passwort des Users (auch NOPASSWD), kein Root-Passwort nötig
 - **direkt:** kein SSH-Benutzer eingetragen → Login direkt als root (sofern das Gerät Root-Login erlaubt)
+
+Den Paketmanager erkennt RootPulse selbst: `apt` auf Debian/Ubuntu, `dnf` auf der Red-Hat-Familie. Auf RHEL-Systemen liefert
+`dnf-plugins-core` die Neustart-Erkennung (`needs-restarting`) und gesperrte Pakete (`versionlock`); ohne das Paket fehlen nur diese Angaben.
+RHEL/CentOS 7 (nur `yum`) wird nicht unterstützt.
 Jeder Befehl und jede Ausgabe landet im **Aktionslog**; stellt ein Gerät eine Rückfrage (z.B. dpkg-Conffile-Konflikt),
 wird die Aktion als **„Wartet auf Eingabe“** markiert und kann im Web-UI beantwortet werden.
 

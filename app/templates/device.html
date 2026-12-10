@@ -30,8 +30,8 @@
   <input type="hidden" name="device_ids" value="{{ d.id }}">
   {% for kind, ic, desc, confirm in [
       ("inventory", "refresh", "Version & Details abrufen", ""),
-      ("update", "download", "apt-get update", ""),
-      ("upgrade", "upgrade", "apt-get dist-upgrade", "Auf diesem Gerät wird ein System-Upgrade gestartet."),
+      ("update", "download", "apt update · dnf makecache", ""),
+      ("upgrade", "upgrade", "apt dist-upgrade · dnf upgrade", "Auf diesem Gerät wird ein System-Upgrade gestartet."),
       ("reboot", "power", "Gerät neu starten", "Das Gerät wird sofort neu gestartet.")] if can("action." ~ kind, d.id) %}
   <button class="action-tile" name="kind" value="{{ kind }}" {% if confirm %}data-confirm="{{ confirm }}"{% endif %}>
     <span class="action-tile-icon {{ 'text-rose-500' if kind == 'reboot' }}">{{ icon(ic) }}</span>
