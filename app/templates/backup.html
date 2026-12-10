@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon, modal with context %}
+{% block title %}Backup{% endblock %}
+{% block content %}
+<div>
+  <h1 class="page-title">Backup & Wiederherstellung</h1>
+  <p class="page-sub">Die Sicherung enthält die komplette Datenbank: Geräte, Benutzer, Rollen, Gruppen, Zeitpläne, LDAP, CAs und das Aktionslog.</p>
+</div>
+
+<div class="mt-8 grid gap-4 sm:grid-cols-2">
+  <section class="card flex flex-col p-6">
+    <h2 class="flex items-center gap-2 font-semibold">{{ icon("download") }} Sicherung herunterladen</h2>
+    <p class="mt-2 flex-1 text-sm text-zinc-500">
+      {{ counts.devices }} Geräte · {{ counts.users }} Benutzer · {{ counts.schedules }} Zeitpläne · {{ counts.actions }} Aktionen
+      · {{ "%.1f"|format(size / 1048576) }} MB
+    </p>
+    <a href="/backup/download" class="btn btn-primary mt-5 self-start">{{ icon("download") }} Backup herunterladen</a>
+  </section>
+  <section class="card flex flex-col p-6">
+    <h2 class="flex items-center gap-2 font-semibold">{{ icon("upload") }} Wiederherstellen</h2>
+    <p class="mt-2 flex-1 text-sm text-zinc-500">Ersetzt <b>alle</b> aktuellen Daten durch die Sicherung. Danach melden sich alle Benutzer neu an – mit den Konten aus der Sicherung.</p>
+    <button type="button" class="btn btn-ghost mt-5 self-start" data-open="restore">{{ icon("upload") }} Sicherung einspielen</button>
+  </section>
+</div>
+
+<div class="card mt-6 p-5 text-sm text-zinc-500">
+  <p><b class="text-zinc-700 dark:text-zinc-300">Wichtig:</b> Geräte-Passwörter sind mit <code class="font-mono">ROOTPULSE_SECRET</code> verschlüsselt.
+  Eine Sicherung lässt sich nur in einer Instanz mit <b>demselben</b> Secret einspielen – Secret zusammen mit dem Backup aufbewahren, aber getrennt davon.</p>
+  <p class="mt-2">Die Datei enthält Passwort-Hashes und verschlüsselte Zugangsdaten – sicher ablegen.</p>
+</div>
+
+{% call modal("restore", "Sicherung einspielen") %}
+  <form method="post" action="/backup/restore" enctype="multipart/form-data" class="space-y-5"
+        data-confirm="Alle aktuellen Daten werden durch die Sicherung ersetzt. Das lässt sich nicht rückgängig machen – vorher ggf. ein aktuelles Backup herunterladen.">
+    <label class="block">
+      <span class="label">Backup-Datei (.db)</span>
+      <input type="file" name="file" accept=".db" required class="input mt-1.5 file:mr-3 file:rounded-md file:border-0 file:bg-zinc-500/10 file:px-3 file:py-1 file:text-sm">
+    </label>
+    <div class="flex justify-end gap-2">
+      <button type="button" class="btn btn-ghost" data-close>Abbrechen</button>
+      <button class="btn btn-danger">{{ icon("upload") }} Wiederherstellen</button>
+    </div>
+  </form>
+{% endcall %}
+{% endblock %}

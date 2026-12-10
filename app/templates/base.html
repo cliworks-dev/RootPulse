@@ -28,6 +28,7 @@
         ("/groups", "Gerätegruppen", "layers", has("groups.manage")), ("/schedules", "Zeitpläne", "clock", has("schedules.manage")),
         ("/actions", "Aktionslog", "list", true),
         (admin_href, "Benutzer & Rechte", "users", has("users.manage") or has("ldap.manage")),
+        ("/backup", "Backup", "archive", has("system.backup")),
         ("/system", "System", "download", has("system.update"))] if show %}
     <a href="{{ href }}" class="nav-link {{ 'active' if (path == href or (href != '/' and path.startswith(href)) or (href == admin_href and path in ('/users', '/roles', '/ldap'))) }}">{{ icon(ic) }} {{ label }}</a>
     {% endfor %}

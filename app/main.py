@@ -2,11 +2,15 @@ import asyncio
 import json
 import os
 import secrets
+import sqlite3
+import tempfile
 import time
+from datetime import datetime
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from urllib.parse import urlparse
 
+from cryptography.fernet import InvalidToken
 from fastapi import Depends, FastAPI, File, Form, Request, UploadFile, WebSocket
 from fastapi.responses import RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -36,6 +40,15 @@ templates.env.filters["bytes"] = _bytes
 
 @asynccontextmanager
 async def lifespan(app):
+    prepare_db()
+    tasks = [asyncio.create_task(updater.check_loop()), asyncio.create_task(scheduler.loop(run_schedule))]
+    yield
+    for t in tasks:
+        t.cancel()
+
+
+def prepare_db():
+    """Startup and after a restore: migrate, end leftover actions, ensure an admin, recompute schedules."""
     db.init()
     db.x(f"UPDATE actions SET status='interrupted', finished=? WHERE status IN {jobs.ACTIVE_SQL}",
          time.time())
@@ -51,10 +64,7 @@ async def lifespan(app):
         db.x("INSERT OR IGNORE INTO user_roles(user_id, role_id) VALUES (?,?)", created, rbac.admin_role_id())
     for s in db.q("SELECT id FROM schedules"):  # runs missed while down are skipped
         scheduler.reschedule(s["id"])
-    tasks = [asyncio.create_task(updater.check_loop()), asyncio.create_task(scheduler.loop(run_schedule))]
-    yield
-    for t in tasks:
-        t.cancel()
+    trust.reset()
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -93,8 +103,18 @@ def load_user(uid) -> dict | None:
             "acc": rbac.Access(rbac.user_role_ids(u))}
 
 
+def session_epoch() -> str:
+    """Changed by a restore: user ids in old session cookies may then belong to someone else."""
+    row = db.q1("SELECT value FROM settings WHERE key='session_epoch'")
+    return row[0] if row else ""
+
+
+def session_user(session) -> dict | None:
+    return load_user(session.get("uid")) if session.get("epoch", "") == session_epoch() else None
+
+
 async def current_user(request: Request):
-    user = load_user(request.session.get("uid"))
+    user = session_user(request.session)
     if not user:
         request.session.clear()
         raise LoginRequired()
@@ -182,6 +202,7 @@ async def login(request: Request, username: str = Form(...), password: str = For
     db.x("UPDATE users SET last_login=? WHERE id=?", time.time(), uid)
     request.session.clear()
     request.session["uid"] = uid
+    request.session["epoch"] = session_epoch()
     return back("/")
 
 
@@ -905,6 +926,80 @@ async def system_update(request: Request, user=Depends(require("system.update"))
     return back("/system?updating=1")
 
 
+@app.get("/backup")
+async def backup_page(request: Request, user=Depends(require("system.backup"))):
+    counts = {t: db.q1(f"SELECT COUNT(*) FROM {t}")[0] for t in ("devices", "users", "actions", "schedules")}
+    size = db.q1("PRAGMA page_count")[0] * db.q1("PRAGMA page_size")[0]
+    return render(request, "backup.html", user, counts=counts, size=size)
+
+
+@app.get("/backup/download")
+async def backup_download(user=Depends(require("system.backup"))):
+    name = datetime.now(scheduler.TZ).strftime("rootpulse-%Y%m%d-%H%M.db")
+    fd, path = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    try:
+        dst = sqlite3.connect(path)
+        db.conn.backup(dst)  # consistent snapshot, includes WAL content
+        dst.close()
+        data = Path(path).read_bytes()
+    finally:
+        os.unlink(path)
+    return Response(data, media_type="application/vnd.sqlite3",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+def restore_db(data: bytes):
+    """Validate an uploaded backup and copy it over the live database. Raises ValueError with a user message."""
+    fd, path = tempfile.mkstemp(suffix=".db")
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    src = sqlite3.connect(path)
+    try:
+        try:
+            tables = {r[0] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            ok = src.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+        except sqlite3.DatabaseError:
+            tables, ok = set(), False
+        if not ok or not {"users", "devices", "actions"} <= tables:
+            raise ValueError("Die Datei ist keine gültige RootPulse-Sicherung.")
+        secret = next((v for row in src.execute("SELECT password_enc, root_password_enc FROM devices") for v in row if v), None)
+        if secret:
+            try:
+                crypto.decrypt(secret)
+            except InvalidToken:
+                raise ValueError("Die Sicherung stammt von einer Instanz mit anderem ROOTPULSE_SECRET – "
+                                 "die Geräte-Passwörter wären nicht lesbar. Gleiches Secret setzen und erneut versuchen.")
+        try:
+            src.backup(db.conn)
+        except sqlite3.Error as e:
+            raise ValueError(f"Wiederherstellung fehlgeschlagen: {e}")
+    finally:
+        src.close()
+        for p in (path, path + "-wal", path + "-shm"):
+            if os.path.exists(p):
+                os.unlink(p)
+    prepare_db()
+    db.x("INSERT OR REPLACE INTO settings(key, value) VALUES ('session_epoch', ?)", secrets.token_hex(8))
+
+
+@app.post("/backup/restore")
+async def backup_restore(request: Request, user=Depends(require("system.backup")), file: UploadFile = File(...)):
+    data = await file.read()
+    if jobs.running:
+        flash(request, f"{len(jobs.running)} Aktion(en) laufen noch – Wiederherstellung erst danach möglich.", "error")
+        return back("/backup")
+    try:
+        restore_db(data)
+    except ValueError as e:
+        flash(request, str(e), "error")
+        return back("/backup")
+    print(f"*** Sicherung „{file.filename}“ wiederhergestellt von {user['username']} ***", flush=True)
+    request.session.clear()
+    flash(request, "Sicherung wiederhergestellt. Bitte mit einem Konto aus der Sicherung anmelden.")
+    return back("/login")
+
+
 @app.post("/system/cas")
 async def ca_add(request: Request, user=Depends(require("system.update")), pem: str = Form(""),
                  file: UploadFile | None = File(None)):
@@ -945,7 +1040,7 @@ async def api_version(user=Depends(current_user)):
 @app.websocket("/ws")
 async def ws(websocket: WebSocket, action: int = 0):
     origin = websocket.headers.get("origin")
-    user = load_user(websocket.session.get("uid"))
+    user = session_user(websocket.session)
     a = action and db.q1("SELECT device_id FROM actions WHERE id=?", action)
     if (origin and urlparse(origin).netloc != websocket.headers.get("host")) or not user \
             or (action and not (a and user["acc"].can("device.view", a["device_id"]))):

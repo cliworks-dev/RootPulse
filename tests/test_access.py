@@ -194,6 +194,48 @@ def test_scheduler_cron():
     assert sch.form_values("0 22 * * 1,5") == {"mode": "weekly", "time": "22:00", "days": {1, 5}}
 
 
+def test_backup_restore():
+    import sqlite3
+    from cryptography.fernet import Fernet
+    from fastapi.testclient import TestClient
+    from app import main
+    uid = db.x("INSERT INTO users(username, pw_hash, created) VALUES ('bk', ?, 0)", crypto.hash_pw("bk-password"))
+    db.x("INSERT INTO user_roles(user_id, role_id) VALUES (?,?)", uid, rbac.admin_role_id())
+    dev = db.x("INSERT INTO devices(name, host, username, password_enc, root_username, root_password_enc, created) "
+               "VALUES ('keep','h','u',?, 'root', ?, 0)", crypto.encrypt("pw"), crypto.encrypt("rootpw"))
+    login = {"username": "bk", "password": "bk-password"}
+    with TestClient(main.app) as c, TestClient(main.app) as other:
+        assert c.post("/login", data=login).url.path == "/"
+        assert other.post("/login", data=login).url.path == "/"
+        r = c.get("/backup/download")
+        assert r.status_code == 200 and r.content.startswith(b"SQLite format 3")
+        backup = r.content
+        db.x("DELETE FROM devices WHERE id=?", dev)
+        db.x("INSERT INTO devices(name, host, username, password_enc, root_username, root_password_enc, created) "
+             "VALUES ('after','h','', '', 'root', '', 0)")
+
+        def restore(data):
+            return c.post("/backup/restore", files={"file": ("b.db", data)}, follow_redirects=False)
+
+        assert restore(b"not a database").headers["location"] == "/backup"
+        path = os.path.join(tempfile.mkdtemp(), "foreign.db")
+        open(path, "wb").write(backup)
+        con = sqlite3.connect(path)
+        con.execute("UPDATE devices SET root_password_enc=?", (Fernet(Fernet.generate_key()).encrypt(b"x").decode(),))
+        con.commit()
+        con.close()
+        r = restore(open(path, "rb").read())
+        assert r.headers["location"] == "/backup", "backup from another ROOTPULSE_SECRET must be refused"
+        assert db.q1("SELECT 1 FROM devices WHERE name='after'")
+
+        assert restore(backup).headers["location"] == "/login"
+        assert crypto.decrypt(db.q1("SELECT root_password_enc FROM devices WHERE id=?", dev)[0]) == "rootpw"
+        assert not db.q1("SELECT 1 FROM devices WHERE name='after'")
+        assert other.get("/backup", follow_redirects=False).headers["location"] == "/login", "old sessions must end"
+        assert c.post("/login", data=login).url.path == "/"
+        assert c.get("/backup").status_code == 200
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

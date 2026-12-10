@@ -27,12 +27,13 @@ PERMISSIONS = {
     "users.manage": ("Benutzer und Rollen verwalten", False),
     "ldap.manage": ("LDAP-Anbindung konfigurieren", False),
     "system.update": ("RootPulse aktualisieren", False),
+    "system.backup": ("Backups herunterladen und wiederherstellen (ersetzt alle Daten)", False),
 }
 PERMISSION_SECTIONS = [
     ("Geräte", ["device.view", "device.edit", "device.create"]),
     ("Aktionen", ["action.inventory", "action.update", "action.upgrade", "action.reboot", "action.custom",
                   "action.answer", "action.cancel"]),
-    ("Verwaltung", ["groups.manage", "schedules.manage", "users.manage", "ldap.manage", "system.update"]),
+    ("Verwaltung", ["groups.manage", "schedules.manage", "users.manage", "ldap.manage", "system.update", "system.backup"]),
 ]
 DEVICE_PERMS = [p for p, (_, scoped) in PERMISSIONS.items() if scoped]
 

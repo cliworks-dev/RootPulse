@@ -38,6 +38,13 @@ verpasste Termine (RootPulse war aus) nicht nachgeholt. Zeitzone über `ROOTPULS
   haben bei gleichem Namen Vorrang; mindestens ein lokaler Administrator bleibt immer erhalten.
 - Beim Update von einer älteren Version werden alle bestehenden Benutzer Administratoren.
 
+## Backup & Wiederherstellung
+
+Unter *Backup* (Recht „Backups herunterladen und wiederherstellen“) lädt RootPulse die komplette Datenbank als
+`.db`-Datei herunter: Geräte, Benutzer, Rollen, Gruppen, Zeitpläne, LDAP, CAs und das Aktionslog. Beim Einspielen
+werden alle aktuellen Daten ersetzt und alle Benutzer abgemeldet. Geräte-Passwörter sind mit `ROOTPULSE_SECRET`
+verschlüsselt – eine Sicherung lässt sich nur mit **demselben** Secret einspielen, RootPulse prüft das vorher.
+
 ## Installation mit Portainer
 
 1. **Stack anlegen:** *Stacks → Add stack → Web editor*, Name `rootpulse`, Inhalt von
