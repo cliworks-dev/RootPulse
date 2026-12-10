@@ -14,8 +14,6 @@ import httpx
 
 VERSION = os.environ.get("ROOTPULSE_VERSION", "dev")
 REPO = os.environ.get("ROOTPULSE_REPO", "cliworks-dev/RootPulse")
-# The project moved accounts; installs still running the old image switch over on their next update.
-MOVED_IMAGES = {"ghcr.io/cliworks-dev/rootpulse": "ghcr.io/cliworks-dev/rootpulse"}
 GITHUB_API = "https://api.github.com"
 TOKEN = os.environ.get("ROOTPULSE_GITHUB_TOKEN", "")
 SOCK = "/var/run/docker.sock"
@@ -107,7 +105,6 @@ async def apply():
             raise UpdateError("Eigener Container nicht gefunden (hostname überschrieben?).")
         me = r.json()
         repo, tag = split_image(me["Config"]["Image"])
-        repo = MOVED_IMAGES.get(repo, repo)
         image = f"{repo}:{tag}"
 
         headers = {}

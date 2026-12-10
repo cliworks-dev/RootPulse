@@ -97,13 +97,11 @@ def test_selfupdate_config_drops_old_image_defaults():
 
 
 
-def test_image_move():
+def test_split_image():
     assert updater.split_image("ghcr.io/cliworks-dev/rootpulse:latest") == ("ghcr.io/cliworks-dev/rootpulse", "latest")
     assert updater.split_image("ghcr.io/x/rootpulse") == ("ghcr.io/x/rootpulse", "latest")
     assert updater.split_image("localhost:5000/rootpulse") == ("localhost:5000/rootpulse", "latest")
     assert updater.split_image("localhost:5000/rootpulse:0.9.1") == ("localhost:5000/rootpulse", "0.9.1")
-    old = "ghcr.io/cliworks-dev/rootpulse"
-    assert updater.MOVED_IMAGES[old] == "ghcr.io/cliworks-dev/rootpulse"
     assert updater.REPO == "cliworks-dev/RootPulse"
 
 if __name__ == "__main__":

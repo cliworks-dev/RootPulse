@@ -40,21 +40,18 @@ verpasste Termine (RootPulse war aus) nicht nachgeholt. Zeitzone über `ROOTPULS
 
 ## Installation mit Portainer
 
-1. **GitHub-Token anlegen:** GitHub → Settings → Developer settings → Personal access tokens (classic) →
-   Scopes `repo` + `read:packages`.
-2. **Registry in Portainer:** *Registries → Add registry → Custom registry*: Name `GHCR`, URL `ghcr.io`,
-   Authentication an, Username `cliworks-dev`, Passwort = Token.
-3. **Stack anlegen:** *Stacks → Add stack → Web editor*, Name `rootpulse`, Inhalt von
+1. **Stack anlegen:** *Stacks → Add stack → Web editor*, Name `rootpulse`, Inhalt von
    [`docker-compose.yml`](docker-compose.yml) einfügen.
-4. **Environment variables** im selben Formular:
+2. **Environment variables** im selben Formular:
 
    | Name | Wert |
    |---|---|
    | `ROOTPULSE_SECRET` | zufällig, mind. 32 Zeichen (`openssl rand -hex 32`) – **nie ändern** |
    | `ROOTPULSE_ADMIN_PASSWORD` | Passwort für den ersten Login als `admin` |
-   | `ROOTPULSE_GITHUB_TOKEN` | Token aus Schritt 1 (für Update-Check und Image-Pull) |
 
-5. *Deploy the stack* → UI unter `http://<host>:8000`.
+3. *Deploy the stack* → UI unter `http://<host>:8000`.
+
+Das Image `ghcr.io/cliworks-dev/rootpulse` ist öffentlich, ein Registry-Login ist nicht nötig.
 
 ## Installation ohne Portainer
 
@@ -63,9 +60,7 @@ mkdir rootpulse && cd rootpulse   # docker-compose.yml hineinkopieren
 cat > .env <<EOT
 ROOTPULSE_SECRET=$(openssl rand -hex 32)
 ROOTPULSE_ADMIN_PASSWORD=bitte-aendern
-ROOTPULSE_GITHUB_TOKEN=<TOKEN>
 EOT
-echo "<TOKEN>" | docker login ghcr.io -u cliworks-dev --password-stdin
 docker compose up -d
 ```
 
@@ -74,13 +69,6 @@ UI: http://server:8000 – Login `admin` / Passwort aus `.env`
 
 **`ROOTPULSE_SECRET` nicht verlieren/ändern** – damit sind die Geräte-Passwörter in der DB verschlüsselt.
 Hinter einem HTTPS-Reverse-Proxy `ROOTPULSE_HTTPS=1` setzen (Secure-Cookie). Daten liegen im Volume `rootpulse-data`.
-
-## Umzug nach cliworks-dev
-
-Das Projekt liegt jetzt unter `cliworks-dev/RootPulse`, das Image unter `ghcr.io/cliworks-dev/rootpulse`.
-Installationen ab v0.9.1 stellen beim nächsten Update per Knopfdruck selbst auf das neue Image um.
-Im Stack danach die `image:`-Zeile anpassen und `ROOTPULSE_GITHUB_TOKEN` auf ein Token mit Zugriff auf das neue
-Repo setzen, sonst holt ein späteres „Re-pull“ in Portainer wieder das alte Image.
 
 ## Updates
 

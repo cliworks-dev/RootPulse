@@ -72,7 +72,7 @@ The markers are split by `""` so the echoed input never matches the real output.
 
 **Audit log survives device deletion.** `actions` stores `device_name` and `username` as text, and `device_id` is `ON DELETE SET NULL`.
 
-**Self-update (`app/updater.py` + `app/selfupdate.py`).** `updater.MOVED_IMAGES` maps the pre-move image (`ghcr.io/cliworks-dev/rootpulse`) to the current one; `apply()` pulls the mapped image and passes it to the helper as a second argument. This requires `/var/run/docker.sock` mounted into the container, and the container runs as root for that reason.
+**Self-update (`app/updater.py` + `app/selfupdate.py`).** `apply()` passes the image to switch to as the helper's second argument (`python -m app.selfupdate <old-id> <image>`). This requires `/var/run/docker.sock` mounted into the container, and the container runs as root for that reason.
 1. `updater.check()` polls GitHub `releases/latest`; a private repo needs `ROOTPULSE_GITHUB_TOKEN`.
 2. `apply()` inspects its own container via `socket.gethostname()` and pulls the new image (with `X-Registry-Auth` for ghcr.io).
 3. It starts a `rootpulse-updater` helper container from the *new* image, running `python -m app.selfupdate <old-id>`.
