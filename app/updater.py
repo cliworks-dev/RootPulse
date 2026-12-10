@@ -8,10 +8,13 @@ import re
 import socket
 import time
 
+from urllib.parse import urlparse
+
 import httpx
 
 VERSION = os.environ.get("ROOTPULSE_VERSION", "dev")
 REPO = os.environ.get("ROOTPULSE_REPO", "cliworks-dev/RootPulse")
+GITHUB_API = "https://api.github.com"
 TOKEN = os.environ.get("ROOTPULSE_GITHUB_TOKEN", "")
 SOCK = "/var/run/docker.sock"
 GITHUB_USER = os.environ.get("ROOTPULSE_GITHUB_USER") or REPO.split("/")[0]
@@ -43,7 +46,7 @@ async def check():
         headers["Authorization"] = f"Bearer {TOKEN}"
     try:
         async with httpx.AsyncClient(timeout=15, verify=trust.ssl_context()) as c:
-            r = await c.get(f"https://api.github.com/repos/{REPO}/releases/latest", headers=headers)
+            r = await c.get(f"{GITHUB_API}/repos/{REPO}/releases/latest", headers=headers)
         if r.status_code == 404:
             latest.clear()
             latest.update(error="Kein Release gefunden – oder Token fehlt/hat keinen Zugriff auf das Repo.",
@@ -57,6 +60,12 @@ async def check():
     except httpx.HTTPError as e:
         latest.clear()
         latest.update(error=f"GitHub nicht erreichbar: {e or type(e).__name__}", checked=time.time())
+        if "CERTIFICATE_VERIFY_FAILED" in str(e):  # likely a TLS-inspecting proxy: offer its CA for import
+            url = urlparse(GITHUB_API)
+            try:
+                latest["chain"] = await asyncio.to_thread(trust.fetch_chain, url.hostname, url.port or 443)
+            except (OSError, ValueError):
+                pass
 
 
 async def check_loop():

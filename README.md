@@ -82,8 +82,9 @@ Hinter einem HTTPS-Reverse-Proxy `ROOTPULSE_HTTPS=1` setzen (Secure-Cookie). Dat
 
 ### Hinter einem TLS-Proxy (z.B. Zscaler)
 
-Meldet der Update-Check `CERTIFICATE_VERIFY_FAILED`, unter *System → Vertrauenswürdige Zertifizierungsstellen* die
-Root-CA des Proxys hochladen (PEM/DER-Datei oder PEM einfügen). Sie lässt sich dort jederzeit wieder entfernen.
+Meldet der Update-Check `CERTIFICATE_VERIFY_FAILED`, bietet die System-Seite die vom Proxy ausgelieferte Kette direkt
+zum Import an (Root-CA vorausgewählt, Fingerprint vorher mit der IT abgleichen). Alternativ unter *System →
+Vertrauenswürdige Zertifizierungsstellen* eine PEM/DER-Datei hochladen. Entfernen ist dort jederzeit möglich.
 Das Image selbst lädt der Docker-Dienst des Hosts – der Host muss der CA deshalb ebenfalls vertrauen
 (z.B. `/usr/local/share/ca-certificates/` + `update-ca-certificates`, danach Docker neu starten).
 

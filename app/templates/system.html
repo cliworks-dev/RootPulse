@@ -43,6 +43,41 @@
   </div>
 </div>
 
+{% if latest.chain %}
+<section class="card mt-6 ring-2 ring-amber-500/40">
+  <div class="flex gap-4 px-5 pt-5">
+    <span class="grid size-10 shrink-0 place-items-center rounded-full bg-amber-500/10 text-amber-500">{{ icon("shield", "size-5") }}</span>
+    <div>
+      <h2 class="font-semibold">Unbekannte Zertifizierungsstelle – Zertifikat importieren?</h2>
+      <p class="mt-1 text-sm text-zinc-500">Die Verbindung zu GitHub ist mit einem Zertifikat signiert, dem RootPulse nicht vertraut – typisch für einen TLS-Proxy wie Zscaler. Diese Kette wurde ausgeliefert:</p>
+    </div>
+  </div>
+  <form method="post" action="/system/cas" class="mt-4" data-confirm="RootPulse vertraut dieser Zertifizierungsstelle danach für alle HTTPS-Verbindungen. Nur fortfahren, wenn der SHA-256-Fingerprint mit dem deiner IT übereinstimmt.">
+    <div class="space-y-2 px-5">
+      {% for c in latest.chain %}
+      {% set usable = c.is_ca or (c.self_signed and not loop.first) %}
+      <label class="choice items-start {{ 'pointer-events-none opacity-50' if not usable }}">
+        <input type="radio" name="pem" value="{{ c.pem }}" class="check mt-1" {{ "checked" if c.recommended }} {{ "disabled" if not usable }}>
+        <span class="min-w-0 flex-1">
+          <span class="flex flex-wrap items-center gap-2">
+            <span class="break-all text-sm font-medium">{{ c.subject }}</span>
+            {% if c.self_signed %}<span class="chip chip-sky">Root</span>{% elif c.is_ca %}<span class="chip">Zwischen-CA</span>{% else %}<span class="chip">Server</span>{% endif %}
+            {% if c.recommended %}<span class="chip chip-emerald">empfohlen</span>{% endif %}
+          </span>
+          <span class="mt-0.5 block break-all text-xs text-zinc-500">ausgestellt von {{ c.issuer }} · gültig bis {{ ts(c.not_after) }}</span>
+          <span class="mt-0.5 block break-all font-mono text-[11px] text-zinc-400">SHA-256 {{ c.fingerprint|upper }}</span>
+        </span>
+      </label>
+      {% endfor %}
+    </div>
+    <div class="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200/70 px-5 py-4 dark:border-white/5">
+      <span class="text-xs text-zinc-500">Erst den Fingerprint mit deiner IT abgleichen – wer den Schlüssel dieser CA hat, kann den Verkehr mitlesen.</span>
+      <button class="btn btn-primary" {{ "disabled" if not (latest.chain|selectattr("recommended")|list) }}>{{ icon("check") }} Ausgewählter CA vertrauen</button>
+    </div>
+  </form>
+</section>
+{% endif %}
+
 {% if update_available %}
 <section class="card mt-6">
   <div class="card-head"><h2>Was ist neu in {{ latest.tag }}</h2></div>

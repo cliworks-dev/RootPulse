@@ -3,6 +3,7 @@
 They are added on top of the normal certifi bundle for RootPulse's own HTTPS calls (GitHub release check).
 """
 import hashlib
+import socket
 import ssl
 import time
 
@@ -32,21 +33,45 @@ def _is_ca(cert) -> bool:
         return False
 
 
+def describe(cert) -> dict:
+    return {"subject": cert.subject.rfc4514_string(), "issuer": cert.issuer.rfc4514_string(),
+            "fingerprint": hashlib.sha256(cert.public_bytes(Encoding.DER)).hexdigest(),
+            "not_after": cert.not_valid_after_utc.timestamp(), "is_ca": _is_ca(cert),
+            "self_signed": cert.subject == cert.issuer, "pem": cert.public_bytes(Encoding.PEM).decode()}
+
+
 def add(data: bytes, username: str) -> list[str]:
     """Store all certificates from data; returns the subjects of the newly added ones."""
     added = []
     for cert in parse(data):
-        pem = cert.public_bytes(Encoding.PEM).decode()
-        fp = hashlib.sha256(cert.public_bytes(Encoding.DER)).hexdigest()
-        if db.q1("SELECT 1 FROM trusted_cas WHERE fingerprint=?", fp):
+        c = describe(cert)
+        if db.q1("SELECT 1 FROM trusted_cas WHERE fingerprint=?", c["fingerprint"]):
             continue
-        subject = cert.subject.rfc4514_string()
         db.x("INSERT INTO trusted_cas(subject, issuer, fingerprint, not_after, is_ca, pem, added, added_by) "
-             "VALUES (?,?,?,?,?,?,?,?)", subject, cert.issuer.rfc4514_string(), fp,
-             cert.not_valid_after_utc.timestamp(), int(_is_ca(cert)), pem, time.time(), username)
-        added.append(subject)
+             "VALUES (?,?,?,?,?,?,?,?)", c["subject"], c["issuer"], c["fingerprint"], c["not_after"],
+             int(c["is_ca"]), c["pem"], time.time(), username)
+        added.append(c["subject"])
     reset()
     return added
+
+
+def fetch_chain(host: str, port: int = 443, timeout: float = 10) -> list[dict]:
+    """The certificate chain a server (or an intercepting proxy) presents, fetched WITHOUT verification so it can
+    be offered for import after a verify error. The topmost CA (ideally the self-signed root) is "recommended"."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    with (socket.create_connection((host, port), timeout=timeout) as raw,
+          ctx.wrap_socket(raw, server_hostname=host) as tls):
+        # public API since Python 3.13, private _ssl method before
+        chain = tls.get_unverified_chain() if hasattr(tls, "get_unverified_chain") else tls._sslobj.get_unverified_chain()
+    certs = [describe(x509.load_der_x509_certificate(c if isinstance(c, bytes) else c.public_bytes(ssl._ssl.ENCODING_DER)))
+             for c in chain or []]
+    cas = [i for i, c in enumerate(certs) if c["is_ca"] or (c["self_signed"] and i)]
+    if cas:
+        roots = [i for i in cas if certs[i]["self_signed"]]
+        certs[(roots or cas)[-1]]["recommended"] = True
+    return certs
 
 
 def remove(cid: int):
@@ -64,6 +89,7 @@ def ssl_context() -> ssl.SSLContext:
     global _ctx
     if _ctx is None:
         ctx = ssl.create_default_context(cafile=certifi.where())
+        ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN  # a trusted intermediate is enough (proxy without root)
         pems = "".join(r[0] for r in db.q("SELECT pem FROM trusted_cas"))
         if pems:
             ctx.load_verify_locations(cadata=pems)
