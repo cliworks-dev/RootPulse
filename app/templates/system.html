@@ -95,14 +95,10 @@
 </section>
 {% endif %}
 
-<div class="mt-6 grid gap-4 sm:grid-cols-2">
+<div class="mt-6">
   <div class="card flex items-center gap-3 p-5">
     <span class="grid size-9 place-items-center rounded-xl {{ 'bg-emerald-500/10 text-emerald-500' if docker else 'bg-zinc-500/10 text-zinc-500' }}">{{ icon("server") }}</span>
     <div><div class="text-sm font-medium">Docker-Socket</div><div class="text-xs text-zinc-500">{{ "verbunden – Selbst-Update möglich" if docker else "nicht gemountet" }}</div></div>
-  </div>
-  <div class="card flex items-center gap-3 p-5">
-    <span class="grid size-9 place-items-center rounded-xl {{ 'bg-emerald-500/10 text-emerald-500' if has_token else 'bg-zinc-500/10 text-zinc-500' }}">{{ icon("key") }}</span>
-    <div><div class="text-sm font-medium">GitHub-Token</div><div class="text-xs text-zinc-500">{{ "gesetzt" if has_token else "nicht gesetzt – nur für private Forks nötig (ROOTPULSE_GITHUB_TOKEN)" }}</div></div>
   </div>
 </div>
 

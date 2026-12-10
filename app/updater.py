@@ -1,8 +1,6 @@
 """Self-update: check GitHub releases, pull the new image, then let a helper container
 started from that image swap this container (see selfupdate.py)."""
 import asyncio
-import base64
-import json
 import os
 import re
 import socket
@@ -15,9 +13,7 @@ import httpx
 VERSION = os.environ.get("ROOTPULSE_VERSION", "dev")
 REPO = os.environ.get("ROOTPULSE_REPO", "cliworks-dev/RootPulse")
 GITHUB_API = "https://api.github.com"
-TOKEN = os.environ.get("ROOTPULSE_GITHUB_TOKEN", "")
 SOCK = "/var/run/docker.sock"
-GITHUB_USER = os.environ.get("ROOTPULSE_GITHUB_USER") or REPO.split("/")[0]
 HELPER = "rootpulse-updater"
 
 latest: dict = {}  # tag, notes, url, published, checked | error, checked
@@ -42,14 +38,12 @@ def docker_available() -> bool:
 async def check():
     from . import trust  # lazy: this module is also imported by the self-update helper, which has no DB
     headers = {"Accept": "application/vnd.github+json"}
-    if TOKEN:
-        headers["Authorization"] = f"Bearer {TOKEN}"
     try:
         async with httpx.AsyncClient(timeout=15, verify=trust.ssl_context()) as c:
             r = await c.get(f"{GITHUB_API}/repos/{REPO}/releases/latest", headers=headers)
         if r.status_code == 404:
             latest.clear()
-            latest.update(error="Kein Release gefunden – oder Token fehlt/hat keinen Zugriff auf das Repo.",
+            latest.update(error="Kein Release gefunden.",
                           checked=time.time())
             return
         r.raise_for_status()
@@ -107,11 +101,7 @@ async def apply():
         repo, tag = split_image(me["Config"]["Image"])
         image = f"{repo}:{tag}"
 
-        headers = {}
-        if TOKEN and image.startswith("ghcr.io/"):
-            auth = {"username": GITHUB_USER, "password": TOKEN, "serveraddress": "ghcr.io"}
-            headers["X-Registry-Auth"] = base64.urlsafe_b64encode(json.dumps(auth).encode()).decode()
-        r = await c.post("/images/create", params={"fromImage": repo, "tag": tag}, headers=headers)
+        r = await c.post("/images/create", params={"fromImage": repo, "tag": tag})
         if r.status_code != 200 or '"error"' in r.text:
             raise UpdateError(f"Neues Image konnte nicht geladen werden: {r.text[-300:]}")
 

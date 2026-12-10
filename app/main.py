@@ -878,7 +878,7 @@ async def ldap_test(request: Request, user=Depends(require("ldap.manage")), test
 @app.get("/system")
 async def system_page(request: Request, user=Depends(require("system.update")), updating: int = 0):
     return render(request, "system.html", user, latest=updater.latest, repo=updater.REPO,
-                  docker=updater.docker_available(), has_token=bool(updater.TOKEN),
+                  docker=updater.docker_available(),
                   last_log=await updater.last_log(), updating=updating, busy=len(jobs.running),
                   cas=db.q("SELECT * FROM trusted_cas ORDER BY added"), now=time.time())
 
