@@ -63,7 +63,7 @@
                 {% if d.facts.security_updates %}<span class="chip chip-rose" title="Sicherheits-Updates">{{ icon("shield", "size-3") }}{{ d.facts.security_updates }}</span>{% endif %}
               {% elif d.facts.updates == 0 %}<span class="chip chip-emerald">{{ icon("check", "size-3") }} aktuell</span>
               {% else %}<span class="text-zinc-400">–</span>{% endif %}
-              {% if d.facts.reboot_required %}<span class="chip chip-amber" title="Neustart erforderlich">{{ icon("power", "size-3") }}</span>{% endif %}
+              {% if d.facts.reboot_required %}<span class="chip chip-amber" title="Neustart erforderlich: {{ (d.facts.reboot_reasons or [])|join(' ') }}">{{ icon("power", "size-3") }}</span>{% endif %}
             </td>
             <td>{{ pill(d.state, 'data-device-pill="%d"'|format(d.id)) }}</td>
             <td class="text-zinc-500">{{ ts(d.last_seen, "ago") }}</td>

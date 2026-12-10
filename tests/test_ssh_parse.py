@@ -37,17 +37,37 @@ def test_mask():
 def test_inventory_parse():
     out = (
         "==os==\r\nPRETTY_NAME=\"Debian GNU/Linux 12 (bookworm)\"\r\nID=debian\r\nVERSION_ID=\"12\"\r\n"
-        "==kernel==\r\n6.1.0-18-amd64\r\n==arch==\r\nx86_64\r\n==hostname==\r\nweb01\r\n"
-        "==uptime==\r\nup 3 days\r\n==cpus==\r\n4\r\n==mem==\r\n8000000000 6000000000\r\n"
+        "==kernel==\r\n6.1.0-18-amd64\r\n==kernel_latest==\r\n6.1.0-21-amd64\r\n==arch==\r\nx86_64\r\n"
+        "==hostname==\r\nweb01\r\n==uptime==\r\nup 3 days\r\n==cpus==\r\n4\r\n==mem==\r\n8000000000 6000000000\r\n"
         "==disk==\r\n 50000000000 20000000000\r\n==ip==\r\neth0  UP  10.0.0.5/24 fe80::1/64\r\n"
-        "==packages==\r\n412\r\n==updates==\r\n7\r\n==security==\r\n2\r\n==reboot==\r\nyes\r\n"
+        "==installed==\r\nbash\t5.2.15-2+b2\tamd64\t7000\tGNU Bourne Again SHell\r\n"
+        "libssl3\t3.0.11-1~deb12u1\tamd64\t6000\tSecure Sockets Layer toolkit\r\n"
+        "==upgradable==\r\n"
+        "Inst libssl3 [3.0.11-1~deb12u1] (3.0.11-1~deb12u2 Debian-Security:12/stable-security [amd64])\r\n"
+        "Inst tzdata [2024a-0+deb12u1] (2024b-0+deb12u1 Debian:12.7/stable [all])\r\n"
+        "Inst newpkg (1.0-1 Debian:12/stable [amd64])\r\n"
+        "==held==\r\nnginx\r\n==reboot==\r\nyes\r\n==reboot_pkgs==\r\nlinux-image-6.1.0-21-amd64\r\nlibc6\r\nlibc6\r\n"
+        "==needrestart==\r\nNEEDRESTART-VER: 3.6\r\nNEEDRESTART-KCUR: 6.1.0-18-amd64\r\nNEEDRESTART-KEXP: 6.1.0-21-amd64\r\n"
+        "NEEDRESTART-KSTA: 3\r\nNEEDRESTART-SVC: ssh.service\r\nNEEDRESTART-SVC: cron.service\r\n"
     )
     f = inventory.parse(out)
     assert f["os"] == "Debian GNU/Linux 12 (bookworm)" and f["os_version"] == "12"
     assert f["kernel"] == "6.1.0-18-amd64" and f["hostname"] == "web01"
     assert f["cpus"] == 4 and f["mem_total"] == 8000000000 and f["disk_avail"] == 20000000000
     assert f["ips"] == ["10.0.0.5/24 fe80::1/64"]
-    assert (f["packages"], f["updates"], f["security_updates"], f["reboot_required"]) == (412, 7, 2, True)
+    assert f["installed"][0] == {"name": "bash", "version": "5.2.15-2+b2", "arch": "amd64", "size_kb": 7000,
+                                 "summary": "GNU Bourne Again SHell"}
+    assert f["packages"] == 2 and f["updates"] == 3 and f["security_updates"] == 1
+    assert f["upgradable"][0] == {"name": "libssl3", "from": "3.0.11-1~deb12u1", "to": "3.0.11-1~deb12u2",
+                                  "source": "Debian-Security:12/stable-security", "security": True}
+    assert f["upgradable"][2]["from"] is None and f["held"] == ["nginx"]
+    assert f["reboot_required"] and f["reboot_pkgs"] == ["libc6", "linux-image-6.1.0-21-amd64"]
+    assert len(f["reboot_reasons"]) == 2  # flag file + kernel mismatch (needrestart kernel note is redundant then)
+    assert "6.1.0-21-amd64" in f["reboot_reasons"][1]
+    assert f["services_restart"] == ["ssh.service", "cron.service"]
+
+    clean = inventory.parse("==kernel==\n6.1\n==kernel_latest==\n6.1\n==upgradable==\n==reboot==\nno\n")
+    assert clean["updates"] == 0 and not clean["reboot_required"] and clean["reboot_reasons"] == []
     assert inventory.parse("")["updates"] is None
 
 

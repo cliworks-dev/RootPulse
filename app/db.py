@@ -55,6 +55,15 @@ CREATE TABLE IF NOT EXISTS action_log (
     username TEXT
 );
 CREATE INDEX IF NOT EXISTS action_log_action ON action_log(action_id, id);
+CREATE TABLE IF NOT EXISTS device_packages (
+    device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    version TEXT NOT NULL,
+    arch TEXT NOT NULL,
+    size_kb INTEGER,
+    summary TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (device_id, name, arch)
+);
 """
 
 

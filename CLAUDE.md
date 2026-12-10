@@ -57,7 +57,7 @@ The markers are split by `""` so the echoed input never matches the real output.
 - Status events go to all clients; they drive the sidebar "waiting" badge, pills and toasts. Log events go only to clients subscribed to that action (`/ws?action=ID`).
 - On connect the WS handler registers the client before reading the backlog, then drops queued events with `id <= last` to avoid gaps or duplicates.
 
-**Inventory.** `app/inventory.py` holds a shell script that prints `==section==` headers plus a parser. The parsed facts are stored as JSON in `devices.facts_json`. A successful `upgrade` automatically queues an `inventory` action.
+**Inventory.** `app/inventory.py` holds a shell script that prints `==section==` headers plus a parser. The parsed facts are stored as JSON in `devices.facts_json`. That includes the upgradable packages from `apt-get -s dist-upgrade`, held packages, and the reboot reasons: the reboot-required flag and its `.pkgs` file, running vs. newest kernel in `/boot`, and `needrestart -b`. The full `dpkg-query` package list is popped from the facts and stored in the `device_packages` table inside one explicit transaction, because the connection is in autocommit mode. A successful `upgrade` automatically queues an `inventory` action.
 
 **Audit log survives device deletion.** `actions` stores `device_name` and `username` as text, and `device_id` is `ON DELETE SET NULL`.
 

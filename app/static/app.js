@@ -258,3 +258,22 @@ if ($("#update-progress")) {
     }
   }, 3000);
 }
+
+/* ---------- tabs + client-side table filter ---------- */
+$$("[data-tabs]").forEach((box) => {
+  const filter = $("[data-filter]", box);
+  const active = () => $("[data-panel]:not([hidden])", box);
+  const apply = () => {
+    const q = filter.value.trim().toLowerCase();
+    const rows = $$("tr[data-row]", active());
+    let shown = 0;
+    rows.forEach((r) => { const hit = !q || r.dataset.row.includes(q); r.hidden = !hit; shown += hit; });
+    $("[data-nomatch]", box).classList.toggle("hidden", !(q && rows.length && !shown));
+  };
+  $$("[data-tab]", box).forEach((t) => t.addEventListener("click", () => {
+    $$("[data-tab]", box).forEach((x) => x.classList.toggle("active", x === t));
+    $$("[data-panel]", box).forEach((p) => (p.hidden = p.dataset.panel !== t.dataset.tab));
+    apply();
+  }));
+  filter.addEventListener("input", apply);
+});

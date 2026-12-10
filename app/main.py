@@ -207,7 +207,9 @@ async def device_page(request: Request, did: int, user=Depends(current_user)):
     if not devs:
         return back("/devices")
     actions = db.q("SELECT * FROM actions WHERE device_id=? ORDER BY id DESC LIMIT 50", did)
-    return render(request, "device.html", user, d=devs[0], actions=actions)
+    packages = db.q("SELECT name, version, arch, size_kb, summary FROM device_packages WHERE device_id=? ORDER BY name", did)
+    upgradable = {u["name"]: u["to"] for u in devs[0]["facts"].get("upgradable") or []}
+    return render(request, "device.html", user, d=devs[0], actions=actions, packages=packages, upgradable=upgradable)
 
 
 @app.post("/devices/{did}")

@@ -123,6 +123,15 @@ async def _run(aid: int, dev: dict, kind: str, command: str, queue: asyncio.Queu
         db.x("UPDATE devices SET last_seen=? WHERE id=?", time.time(), dev["id"])
         if kind == "inventory" and code == 0:
             facts = inventory.parse("".join(output))
+            installed = facts.pop("installed")
+            if installed:  # keep the old list if dpkg-query produced nothing
+                db.conn.execute("BEGIN")  # one transaction: autocommit per row would be thousands of fsyncs
+                db.conn.execute("DELETE FROM device_packages WHERE device_id=?", (dev["id"],))
+                db.conn.executemany(
+                    "INSERT OR REPLACE INTO device_packages(device_id, name, version, arch, size_kb, summary) "
+                    "VALUES (?,?,?,?,?,?)",
+                    [(dev["id"], p["name"], p["version"], p["arch"], p["size_kb"], p["summary"]) for p in installed])
+                db.conn.execute("COMMIT")
             db.x("UPDATE devices SET facts_json=? WHERE id=?", json.dumps(facts), dev["id"])
             log(aid, "sys", "Gerätedaten aktualisiert.")
         log(aid, "sys", f"Beendet mit Exit-Code {code}.")

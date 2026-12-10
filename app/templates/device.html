@@ -57,7 +57,7 @@
     {% if f %}
     <dl class="grid gap-px overflow-hidden bg-zinc-200/70 sm:grid-cols-2 dark:bg-white/5">
       {% for label, value in [
-          ("Betriebssystem", f.os), ("Version", f.os_version), ("Kernel", f.kernel), ("Architektur", f.arch),
+          ("Betriebssystem", f.os), ("Version", f.os_version), ("Kernel (läuft)", f.kernel), ("Kernel (neuester installiert)", f.kernel_latest), ("Architektur", f.arch),
           ("Hostname", f.hostname), ("Uptime", f.uptime), ("CPUs", f.cpus),
           ("Pakete installiert", f.packages), ("IP-Adressen", (f.ips or [])|join(", "))] %}
       <div class="bg-white px-5 py-3.5 dark:bg-zinc-900">
@@ -90,8 +90,30 @@
         <div class="rounded-xl bg-sky-500/10 p-3"><div class="text-2xl font-semibold tabular-nums text-sky-600 dark:text-sky-400">{{ f.updates if f.updates is not none else "–" }}</div><div class="text-xs text-zinc-500">ausstehend</div></div>
         <div class="rounded-xl bg-rose-500/10 p-3"><div class="text-2xl font-semibold tabular-nums text-rose-600 dark:text-rose-400">{{ f.security_updates if f.security_updates is not none else "–" }}</div><div class="text-xs text-zinc-500">Sicherheit</div></div>
       </div>
-      {% if f.reboot_required %}<p class="mt-3 flex items-center gap-2 rounded-xl bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">{{ icon("power") }} Neustart erforderlich</p>{% endif %}
+      {% if f.held %}<p class="mt-3 text-xs text-zinc-500">{{ f.held|length }} Paket(e) zurückgehalten: <span class="font-mono">{{ f.held|join(", ") }}</span></p>{% endif %}
     </section>
+    {% if f.reboot_required or f.services_restart %}
+    <section class="card overflow-hidden border-amber-500/30">
+      <div class="flex items-center gap-2 bg-amber-500/10 px-5 py-3 text-sm font-semibold text-amber-700 dark:text-amber-300">
+        {{ icon("power") }} {{ "Neustart erforderlich" if f.reboot_required else "Dienste neu starten" }}
+      </div>
+      <div class="space-y-3 p-5 text-sm">
+        {% if f.reboot_required %}
+        <ul class="space-y-2">
+          {% for r in f.reboot_reasons or ["Das System hat einen Neustart angefordert."] %}
+          <li class="flex gap-2"><span class="mt-1.5 size-1.5 shrink-0 rounded-full bg-amber-500"></span><span>{{ r }}</span></li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+        {% if f.services_restart %}
+        <div>
+          <div class="text-xs text-zinc-500">Dienste mit veralteten Bibliotheken (Neustart des Dienstes genügt):</div>
+          <div class="mt-1.5 flex flex-wrap gap-1.5">{% for s in f.services_restart %}<span class="chip chip-amber font-mono">{{ s }}</span>{% endfor %}</div>
+        </div>
+        {% endif %}
+      </div>
+    </section>
+    {% endif %}
     <section class="card p-5">
       <h2 class="flex items-center gap-2 text-sm font-semibold">{{ icon("key") }} SSH-Host-Key</h2>
       {% if d.host_key %}
@@ -105,6 +127,62 @@
     </section>
   </div>
 </div>
+
+<section class="card mt-6" data-tabs>
+  <div class="card-head flex-wrap gap-3">
+    <div class="flex gap-1 rounded-xl bg-zinc-500/10 p-1 text-sm">
+      <button type="button" class="tab active" data-tab="upd">Updates <span class="tab-count">{{ (f.upgradable or [])|length }}</span></button>
+      <button type="button" class="tab" data-tab="inst">Installiert <span class="tab-count">{{ packages|length }}</span></button>
+    </div>
+    <input type="search" class="input w-full py-1.5 sm:w-64" placeholder="Pakete filtern …" data-filter aria-label="Pakete filtern">
+  </div>
+  <div data-panel="upd">
+    {% if f.upgradable %}
+    <div class="max-h-[32rem] overflow-auto">
+      <table class="table">
+        <thead class="sticky top-0 bg-white dark:bg-zinc-900"><tr><th>Paket</th><th>Installiert</th><th>Neu</th><th>Quelle</th></tr></thead>
+        <tbody>
+          {% for u in f.upgradable %}
+          <tr data-row="{{ u.name|lower }}">
+            <td class="font-medium">{{ u.name }}{% if u.security %} <span class="chip chip-rose ml-1">{{ icon("shield", "size-3") }} Sicherheit</span>{% endif %}</td>
+            <td class="font-mono text-xs text-zinc-500">{{ u["from"] or "neu" }}</td>
+            <td class="font-mono text-xs text-emerald-600 dark:text-emerald-400">{{ u.to }}</td>
+            <td class="text-xs text-zinc-500">{{ u.source }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty">{{ icon("check", "size-6 text-emerald-500") }}<p>{{ "Alle Pakete sind aktuell." if f.updates == 0 else "Noch keine Daten – Inventar aktualisieren." }}</p></div>
+    {% endif %}
+  </div>
+  <div data-panel="inst" hidden>
+    {% if packages %}
+    <div class="max-h-[32rem] overflow-auto">
+      <table class="table">
+        <thead class="sticky top-0 bg-white dark:bg-zinc-900"><tr><th>Paket</th><th>Version</th><th>Arch</th><th class="text-right">Größe</th></tr></thead>
+        <tbody>
+          {% for p in packages %}
+          <tr data-row="{{ p.name|lower }} {{ p.summary|lower }}">
+            <td>
+              <div class="font-medium">{{ p.name }}{% if p.name in upgradable %} <span class="chip chip-sky ml-1" title="Update auf {{ upgradable[p.name] }}">→ {{ upgradable[p.name] }}</span>{% endif %}{% if p.name in (f.held or []) %} <span class="chip chip-amber ml-1">gehalten</span>{% endif %}</div>
+              <div class="text-xs text-zinc-500">{{ p.summary }}</div>
+            </td>
+            <td class="font-mono text-xs">{{ p.version }}</td>
+            <td class="text-xs text-zinc-500">{{ p.arch }}</td>
+            <td class="text-right text-xs tabular-nums text-zinc-500">{{ (p.size_kb * 1024)|bytes if p.size_kb else "–" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty"><p>Noch keine Paketliste – „Inventar aktualisieren“ ausführen.</p></div>
+    {% endif %}
+  </div>
+  <div class="empty hidden" data-nomatch><p>Keine Pakete gefunden.</p></div>
+</section>
 
 <section class="card mt-6">
   <div class="card-head"><h2>Aktionshistorie</h2><a href="/actions?device={{ d.id }}" class="text-xs font-medium text-indigo-500 hover:underline">Im Aktionslog filtern</a></div>
