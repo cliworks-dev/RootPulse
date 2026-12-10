@@ -77,6 +77,7 @@
     @apply w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm shadow-xs transition outline-none placeholder:text-zinc-400 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/15 dark:border-white/10 dark:bg-zinc-950/60;
   }
   .check { @apply size-4 cursor-pointer rounded accent-indigo-600; }
+  form:has([name="use_sudo"]:checked) .root-fields { @apply opacity-50; }
 
   .pill {
     @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap ring-1 ring-inset;

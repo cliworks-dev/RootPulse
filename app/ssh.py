@@ -101,8 +101,23 @@ async def run_as_root(dev: dict, command: str, emit, set_waiting, inputs: asynci
     async with conn:
         root = dev["root_username"]
         pty = {"term_type": "dumb", "term_size": (160, 48), "encoding": "utf-8", "errors": "replace"}
+        sudo = not direct and dev.get("use_sudo")
+        via = "Root-Shell" if direct else "sudo" if sudo else "su"
         if direct:
             proc = await conn.create_process(**pty)  # interactive login shell, already root
+        elif sudo:
+            # -k: always ask for the password (unless NOPASSWD), so the prompt handling is deterministic
+            cmd = "sudo -k -i" + (f" -u {shlex.quote(root)}" if root != "root" else "")
+            emit("cmd", cmd)
+            proc = await conn.create_process(cmd, **pty)
+            try:
+                await _read_until(proc, _PW_PROMPT_RE, 5)
+                proc.stdin.write(dev["password"] + "\n")
+                emit("in", "***")
+            except asyncio.TimeoutError:
+                emit("sys", "sudo ohne Passwortabfrage (NOPASSWD).")
+            except SSHError as e:
+                raise SSHError(f"sudo fehlgeschlagen – steht der Benutzer in der sudoers-Datei? ({mask(str(e), secrets)})")
         else:
             emit("cmd", f"su - {root}")
             proc = await conn.create_process(f"su - {shlex.quote(root)}", **pty)
@@ -127,10 +142,12 @@ async def run_as_root(dev: dict, command: str, emit, set_waiting, inputs: asynci
                 break
             except asyncio.TimeoutError:
                 if loop.time() > su_deadline:
-                    raise SSHError(f"{'Root-Shell' if direct else 'su'} antwortet nicht (keine Root-Shell).")
+                    raise SSHError(f"{via} antwortet nicht (keine Root-Shell).")
             except SSHError as e:
-                raise SSHError(f"{'Root-Shell beendet' if direct else 'su fehlgeschlagen – Root-Passwort korrekt?'} ({mask(str(e), secrets)})")
-        emit("sys", f"Root-Shell als {root} geöffnet.")
+                hint = {"Root-Shell": "Root-Shell beendet", "sudo": "sudo fehlgeschlagen – Passwort/sudo-Rechte korrekt?",
+                        "su": "su fehlgeschlagen – Root-Passwort korrekt?"}[via]
+                raise SSHError(f"{hint} ({mask(str(e), secrets)})")
+        emit("sys", f"Root-Shell als {root} geöffnet ({via}).")
 
         emit("cmd", command)
         proc.stdin.write(f"bash -c {shlex.quote(command)}; echo \"__RP_\"\"END_$?__\"\n")

@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS devices (
     password_enc TEXT NOT NULL,
     root_username TEXT NOT NULL DEFAULT 'root',
     root_password_enc TEXT NOT NULL,
+    use_sudo INTEGER NOT NULL DEFAULT 0,
     host_key TEXT,
     facts_json TEXT NOT NULL DEFAULT '{}',
     last_seen REAL,
@@ -59,6 +60,9 @@ CREATE INDEX IF NOT EXISTS action_log_action ON action_log(action_id, id);
 
 def init():
     conn.executescript(SCHEMA)
+    # migrations for databases created by older versions
+    if "use_sudo" not in {r["name"] for r in conn.execute("PRAGMA table_info(devices)")}:
+        conn.execute("ALTER TABLE devices ADD COLUMN use_sudo INTEGER NOT NULL DEFAULT 0")
 
 
 def q(sql, *args):

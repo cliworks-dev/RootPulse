@@ -12,7 +12,7 @@
         <h1 class="page-title">{{ d.name }}</h1>
         {{ pill(d.state, 'data-device-pill="%d"'|format(d.id)) }}
       </div>
-      <p class="page-sub font-mono">{% if d.username %}{{ d.username }}@{{ d.host }}:{{ d.port }} → su {{ d.root_username }}{% else %}{{ d.root_username }}@{{ d.host }}:{{ d.port }} (direkt){% endif %}</p>
+      <p class="page-sub font-mono">{% if d.username %}{{ d.username }}@{{ d.host }}:{{ d.port }} → {{ "sudo -i" if d.use_sudo else "su " ~ d.root_username }}{% else %}{{ d.root_username }}@{{ d.host }}:{{ d.port }} (direkt){% endif %}</p>
     </div>
   </div>
   <div class="flex flex-wrap gap-2">

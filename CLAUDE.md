@@ -34,7 +34,7 @@ There is no linter configured.
 **Single event loop, single SQLite connection.** `app/db.py` opens one module-level connection with `check_same_thread=False`. This is safe only because every route and dependency is `async def`, so nothing runs in the threadpool. Keep new routes and dependencies async, or move DB access off this connection.
 
 **Root execution flow (`app/ssh.py`, `run_as_root`).** The steps are:
-1. Connect with asyncssh as the normal user. If the device has no `username` (stored as `''`, with `password_enc=''`), connect directly as `root_username`/`root_password`, open an interactive PTY shell and skip steps 2–3.
+1. Connect with asyncssh as the normal user. If the device has no `username` (stored as `''`, with `password_enc=''`), connect directly as `root_username`/`root_password`, open an interactive PTY shell and skip steps 2–3. If `devices.use_sudo` is set, step 2 is `sudo -k -i` instead of `su`, and step 3 sends the SSH user's password; a missing prompt within 5 s is treated as NOPASSWD. Form validation for the three modes lives in `main._device_fields`. Schema changes for existing DBs go into `db.init()` as small `ALTER TABLE` migrations.
 2. Exec `su - <root_user>` with a PTY.
 3. Wait for the password prompt and send the root password.
 4. Send an init line (`stty -echo`, empty `PS1`, `DEBIAN_FRONTEND=readline`) and wait for the `__RP_READY_n__` marker. This is retried because some PAM versions flush typeahead.

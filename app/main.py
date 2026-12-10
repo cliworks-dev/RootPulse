@@ -91,7 +91,8 @@ def render(request: Request, name: str, user=None, **ctx):
 
 
 def device_view(row, active: dict, last_status: dict) -> dict:
-    d = {k: row[k] for k in ("id", "name", "host", "port", "username", "root_username", "host_key", "last_seen")}
+    d = {k: row[k] for k in ("id", "name", "host", "port", "username", "root_username", "use_sudo", "host_key", "last_seen")}
+    d["has_root_pw"] = bool(row["root_password_enc"])
     d["facts"] = json.loads(row["facts_json"] or "{}")
     if row["id"] in active:
         d["state"] = jobs.STATUS[active[row["id"]]]
@@ -161,10 +162,18 @@ async def dashboard(request: Request, user=Depends(current_user)):
 
 # ---------- devices ----------
 
-def _device_fields(name, host, port, username, root_username):
+def _device_fields(name, host, port, username, root_username, use_sudo, password, root_password, old=None):
+    """Validate the device form. On edit `old` is the stored row: blank passwords keep the stored ones.
+    Modes: no username = direct root SSH · username + sudo = `sudo -i` · username = `su -` with root password."""
     name, host, username, root_username = (s.strip() for s in (name, host, username, root_username))
     if not (name and host and root_username) or not 1 <= port <= 65535:
         raise ValueError("Bitte alle Pflichtfelder korrekt ausfüllen.")
+    if use_sudo and not username:
+        raise ValueError("Für sudo wird ein SSH-Benutzer gebraucht.")
+    if username and not (password or (old and old["password_enc"])):
+        raise ValueError("Für den SSH-Benutzer fehlt das Passwort (oder Benutzer leer lassen für direkten Root-Login).")
+    if not use_sudo and not (root_password or (old and old["root_password_enc"])):
+        raise ValueError("Root-Passwort fehlt (oder „Benutzer hat sudo-Rechte“ aktivieren).")
     return name, host, port, username, root_username
 
 
@@ -176,18 +185,17 @@ async def devices_page(request: Request, user=Depends(current_user)):
 @app.post("/devices")
 async def device_create(request: Request, user=Depends(current_user),
                         name: str = Form(...), host: str = Form(...), port: int = Form(22),
-                        username: str = Form(""), password: str = Form(""),
-                        root_username: str = Form("root"), root_password: str = Form(...)):
+                        username: str = Form(""), password: str = Form(""), use_sudo: bool = Form(False),
+                        root_username: str = Form("root"), root_password: str = Form("")):
     try:
-        fields = _device_fields(name, host, port, username, root_username)
-        if fields[3] and not password:
-            raise ValueError("Für den SSH-Benutzer fehlt das Passwort (oder Benutzer leer lassen für direkten Root-Login).")
+        fields = _device_fields(name, host, port, username, root_username, use_sudo, password, root_password)
     except ValueError as e:
         flash(request, str(e), "error")
         return back("/devices")
-    did = db.x("INSERT INTO devices(name, host, port, username, password_enc, root_username, root_password_enc, created) "
-               "VALUES (?,?,?,?,?,?,?,?)", fields[0], fields[1], fields[2], fields[3], crypto.encrypt(password) if fields[3] else "",
-               fields[4], crypto.encrypt(root_password), time.time())
+    did = db.x("INSERT INTO devices(name, host, port, username, password_enc, root_username, root_password_enc, "
+               "use_sudo, created) VALUES (?,?,?,?,?,?,?,?,?)",
+               fields[0], fields[1], fields[2], fields[3], crypto.encrypt(password) if fields[3] else "",
+               fields[4], crypto.encrypt(root_password) if root_password else "", int(use_sudo), time.time())
     aid = jobs.start(did, "inventory", None, user["username"])
     flash(request, f"Gerät „{fields[0]}“ angelegt – Verbindung wird getestet.")
     return back(f"/actions/{aid}")
@@ -205,17 +213,16 @@ async def device_page(request: Request, did: int, user=Depends(current_user)):
 @app.post("/devices/{did}")
 async def device_update(request: Request, did: int, user=Depends(current_user),
                         name: str = Form(...), host: str = Form(...), port: int = Form(22),
-                        username: str = Form(""), password: str = Form(""),
+                        username: str = Form(""), password: str = Form(""), use_sudo: bool = Form(False),
                         root_username: str = Form("root"), root_password: str = Form("")):
+    old = db.q1("SELECT password_enc, root_password_enc FROM devices WHERE id=?", did)
     try:
-        fields = _device_fields(name, host, port, username, root_username)
-        old = db.q1("SELECT password_enc FROM devices WHERE id=?", did)
-        if fields[3] and not password and not (old and old["password_enc"]):
-            raise ValueError("Für den SSH-Benutzer fehlt das Passwort (oder Benutzer leer lassen für direkten Root-Login).")
+        fields = _device_fields(name, host, port, username, root_username, use_sudo, password, root_password, old)
     except ValueError as e:
         flash(request, str(e), "error")
         return back(f"/devices/{did}")
-    db.x("UPDATE devices SET name=?, host=?, port=?, username=?, root_username=? WHERE id=?", *fields, did)
+    db.x("UPDATE devices SET name=?, host=?, port=?, username=?, root_username=?, use_sudo=? WHERE id=?",
+         *fields, int(use_sudo), did)
     if not fields[3]:
         db.x("UPDATE devices SET password_enc='' WHERE id=?", did)  # direct root login
     elif password:
