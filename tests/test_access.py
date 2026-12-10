@@ -10,6 +10,7 @@ os.environ["ROOTPULSE_DB"] = os.path.join(tempfile.mkdtemp(), "t.db")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import ldap3  # noqa: E402
+from cryptography import x509  # noqa: E402
 
 from app import crypto, db, ldap_auth, rbac  # noqa: E402
 
@@ -85,6 +86,41 @@ def test_live_events_filtered():
     jobs.broadcast({"t": "status", "device_id": 1, "action_id": 6}, [1, 2])
     assert scoped.queue.get_nowait()["waiting"] == 1  # only counts prompts it may see
     jobs.clients.clear()
+
+
+def make_ca(name="Test Proxy CA"):
+    import datetime
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, name)])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
+            .not_valid_after(now + datetime.timedelta(days=30))
+            .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True).sign(key, hashes.SHA256()))
+    return cert, key
+
+
+def test_trusted_ca():
+    from cryptography.hazmat.primitives.serialization import Encoding
+    from app import trust
+    cert, _ = make_ca()
+    pem = cert.public_bytes(Encoding.PEM)
+    base = len(trust.ssl_context().get_ca_certs())
+    assert trust.add(pem, "admin") == ["CN=Test Proxy CA"]
+    assert trust.add(cert.public_bytes(Encoding.DER), "admin") == []  # same cert as DER: deduplicated
+    assert len(trust.ssl_context().get_ca_certs()) == base + 1
+    row = db.q1("SELECT id, is_ca FROM trusted_cas")
+    assert row["is_ca"] == 1
+    trust.remove(row["id"])
+    assert len(trust.ssl_context().get_ca_certs()) == base
+    for junk in (b"", b"hello", b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"):
+        try:
+            trust.add(junk, "admin")
+            raise AssertionError("garbage accepted")
+        except ValueError:
+            pass
 
 
 if __name__ == "__main__":

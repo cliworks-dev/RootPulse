@@ -80,6 +80,13 @@ Hinter einem HTTPS-Reverse-Proxy `ROOTPULSE_HTTPS=1` setzen (Secure-Cookie). Dat
 - **Achtung:** Dafür ist `/var/run/docker.sock` in den Container gemountet – das entspricht Root-Rechten auf dem Docker-Host.
   Wer das nicht will, entfernt die Zeile und aktualisiert manuell (Portainer: Stack → *Update the stack* mit „Re-pull image“).
 
+### Hinter einem TLS-Proxy (z.B. Zscaler)
+
+Meldet der Update-Check `CERTIFICATE_VERIFY_FAILED`, unter *System → Vertrauenswürdige Zertifizierungsstellen* die
+Root-CA des Proxys hochladen (PEM/DER-Datei oder PEM einfügen). Sie lässt sich dort jederzeit wieder entfernen.
+Das Image selbst lädt der Docker-Dienst des Hosts – der Host muss der CA deshalb ebenfalls vertrauen
+(z.B. `/usr/local/share/ca-certificates/` + `update-ca-certificates`, danach Docker neu starten).
+
 ## Entwicklung
 
 `docker-compose.override.yml` (wird automatisch mitgeladen) baut lokal statt zu pullen:

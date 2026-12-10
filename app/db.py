@@ -96,6 +96,17 @@ CREATE TABLE IF NOT EXISTS ldap_group_roles (
     role_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
     UNIQUE (group_dn, role_id)
 );
+CREATE TABLE IF NOT EXISTS trusted_cas (
+    id INTEGER PRIMARY KEY,
+    subject TEXT NOT NULL,
+    issuer TEXT NOT NULL,
+    fingerprint TEXT NOT NULL UNIQUE,
+    not_after REAL NOT NULL,
+    is_ca INTEGER NOT NULL,
+    pem TEXT NOT NULL,
+    added REAL NOT NULL,
+    added_by TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL

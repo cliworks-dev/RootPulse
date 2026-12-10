@@ -37,11 +37,12 @@ def docker_available() -> bool:
 
 
 async def check():
+    from . import trust  # lazy: this module is also imported by the self-update helper, which has no DB
     headers = {"Accept": "application/vnd.github+json"}
     if TOKEN:
         headers["Authorization"] = f"Bearer {TOKEN}"
     try:
-        async with httpx.AsyncClient(timeout=15) as c:
+        async with httpx.AsyncClient(timeout=15, verify=trust.ssl_context()) as c:
             r = await c.get(f"https://api.github.com/repos/{REPO}/releases/latest", headers=headers)
         if r.status_code == 404:
             latest.clear()

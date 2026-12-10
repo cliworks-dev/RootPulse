@@ -7,13 +7,13 @@ from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from urllib.parse import urlparse
 
-from fastapi import Depends, FastAPI, Form, Request, WebSocket
+from fastapi import Depends, FastAPI, File, Form, Request, UploadFile, WebSocket
 from fastapi.responses import RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import crypto, db, jobs, ldap_auth, rbac, updater
+from . import crypto, db, jobs, ldap_auth, rbac, trust, updater
 
 BASE = Path(__file__).parent
 templates = Jinja2Templates(directory=BASE / "templates")
@@ -764,7 +764,8 @@ async def ldap_test(request: Request, user=Depends(require("ldap.manage")), test
 async def system_page(request: Request, user=Depends(require("system.update")), updating: int = 0):
     return render(request, "system.html", user, latest=updater.latest, repo=updater.REPO,
                   docker=updater.docker_available(), has_token=bool(updater.TOKEN),
-                  last_log=await updater.last_log(), updating=updating, busy=len(jobs.running))
+                  last_log=await updater.last_log(), updating=updating, busy=len(jobs.running),
+                  cas=db.q("SELECT * FROM trusted_cas ORDER BY added"), now=time.time())
 
 
 @app.post("/system/check")
@@ -787,6 +788,36 @@ async def system_update(request: Request, user=Depends(require("system.update"))
         return back("/system")
     print(f"*** Update angestoßen von {user['username']} (aktuell {updater.VERSION}) ***", flush=True)
     return back("/system?updating=1")
+
+
+@app.post("/system/cas")
+async def ca_add(request: Request, user=Depends(require("system.update")), pem: str = Form(""),
+                 file: UploadFile | None = File(None)):
+    data = (await file.read(1_000_000)) if file and file.filename else pem.strip().encode()
+    if not data:
+        flash(request, "Bitte eine Zertifikatsdatei wählen oder PEM einfügen.", "error")
+        return back("/system")
+    try:
+        added = trust.add(data, user["username"])
+    except ValueError as e:
+        flash(request, str(e), "error")
+        return back("/system")
+    print(f"*** {user['username']} vertraut jetzt: {added} ***", flush=True)
+    await updater.check()  # immediate feedback whether GitHub is reachable now
+    status = updater.latest.get("error") or "GitHub ist jetzt erreichbar."
+    flash(request, (f"{len(added)} Zertifikat(e) hinzugefügt. " if added else "Zertifikat war bereits vertraut. ") + status,
+          "error" if updater.latest.get("error") else "success")
+    return back("/system")
+
+
+@app.post("/system/cas/{cid}/delete")
+async def ca_delete(request: Request, cid: int, user=Depends(require("system.update"))):
+    row = db.q1("SELECT subject FROM trusted_cas WHERE id=?", cid)
+    if row:
+        trust.remove(cid)
+        print(f"*** {user['username']} vertraut nicht mehr: {row[0]} ***", flush=True)
+        flash(request, "Zertifikat entfernt – RootPulse vertraut dieser CA nicht mehr.")
+    return back("/system")
 
 
 @app.get("/api/version")

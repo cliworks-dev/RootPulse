@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_ui.html" import icon, ts with context %}
+{% from "_ui.html" import icon, ts, modal with context %}
 {% block title %}System{% endblock %}
 {% block content %}
 <div class="flex flex-wrap items-end justify-between gap-4">
@@ -70,6 +70,55 @@
     <div><div class="text-sm font-medium">GitHub-Token</div><div class="text-xs text-zinc-500">{{ "gesetzt" if has_token else "fehlt – nötig für privates Repo (ROOTPULSE_GITHUB_TOKEN)" }}</div></div>
   </div>
 </div>
+
+<section class="card mt-6">
+  <div class="card-head">
+    <h2 class="flex items-center gap-2">{{ icon("shield") }} Vertrauenswürdige Zertifizierungsstellen</h2>
+    <button type="button" class="btn btn-ghost btn-sm" data-open="ca-add">{{ icon("plus") }} CA hinzufügen</button>
+  </div>
+  <p class="px-5 pt-1 text-sm text-zinc-500">Für TLS-Proxys wie Zscaler: RootPulse vertraut diesen CAs zusätzlich zu den öffentlichen, z.B. beim Release-Check gegen GitHub.</p>
+  {% if cas %}
+  <ul class="mt-3 divide-y divide-zinc-200/70 dark:divide-white/5">
+    {% for c in cas %}
+    <li class="flex items-start gap-4 px-5 py-4">
+      <div class="min-w-0 flex-1">
+        <div class="break-all text-sm font-medium">{{ c.subject }}</div>
+        <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500">
+          {% if c.not_after < now %}<span class="chip chip-rose">abgelaufen</span>{% else %}<span>gültig bis {{ ts(c.not_after) }}</span>{% endif %}
+          {% if not c.is_ca %}<span class="chip chip-amber" title="Kein CA-Zertifikat (BasicConstraints CA=false)">kein CA-Zertifikat</span>{% endif %}
+          <span>hinzugefügt von {{ c.added_by }} · {{ ts(c.added, "ago") }}</span>
+        </div>
+        <div class="mt-1 break-all font-mono text-[11px] text-zinc-400" title="SHA-256-Fingerprint">SHA-256 {{ c.fingerprint|upper }}</div>
+      </div>
+      <form method="post" action="/system/cas/{{ c.id }}/delete" data-confirm="RootPulse vertraut „{{ c.subject }}“ danach nicht mehr.">
+        <button class="btn-icon text-rose-500" title="Entfernen">{{ icon("trash") }}</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="px-5 py-4 text-sm text-zinc-400">Keine zusätzlichen CAs – es gelten nur die öffentlichen Zertifizierungsstellen.</p>
+  {% endif %}
+  <p class="border-t border-zinc-200/70 px-5 py-3 text-xs text-zinc-500 dark:border-white/5">Hinweis: Das Image lädt der Docker-Dienst des Hosts von ghcr.io. Hinter einem TLS-Proxy muss deshalb auch der <b>Host</b> der CA vertrauen (System-CA-Store, danach Docker neu starten).</p>
+</section>
+
+{% call modal("ca-add", "Zertifizierungsstelle vertrauen") %}
+  <form method="post" action="/system/cas" enctype="multipart/form-data" class="space-y-5">
+    <label class="block">
+      <span class="label">Zertifikatsdatei (.crt, .pem, .cer)</span>
+      <input type="file" name="file" accept=".crt,.pem,.cer,.der" class="input mt-1.5 file:mr-3 file:rounded-md file:border-0 file:bg-zinc-500/10 file:px-3 file:py-1 file:text-sm">
+    </label>
+    <label class="block">
+      <span class="label">… oder PEM einfügen</span>
+      <textarea name="pem" rows="6" class="input mt-1.5 font-mono text-xs" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+    </label>
+    <p class="text-xs text-zinc-500">Nur Zertifikate von Stellen hinzufügen, denen du wirklich vertraust – wer den zugehörigen Schlüssel hat, kann den Verkehr mitlesen. Den Fingerprint vorher mit deiner IT abgleichen.</p>
+    <div class="flex justify-end gap-2">
+      <button type="button" class="btn btn-ghost" data-close>Abbrechen</button>
+      <button class="btn btn-primary">{{ icon("check") }} Vertrauen</button>
+    </div>
+  </form>
+{% endcall %}
 
 {% if last_log %}
 <details class="card mt-6 p-5" {{ "open" if updating }}>
