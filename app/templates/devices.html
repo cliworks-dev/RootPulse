@@ -43,7 +43,7 @@
         <thead>
           <tr>
             <th class="w-10"><input type="checkbox" class="check" id="check-all" aria-label="Alle auswählen"></th>
-            <th>Gerät</th><th>Betriebssystem</th><th>Kernel</th><th>Updates</th><th>Status</th><th>Zuletzt gesehen</th>
+            <th>Gerät</th><th>Betriebssystem</th><th>Kernel läuft</th><th>Kernel installiert</th><th>Updates</th><th>Status</th><th>Zuletzt gesehen</th>
           </tr>
         </thead>
         <tbody>
@@ -61,6 +61,11 @@
             </td>
             <td>{{ d.facts.os or "–" }}</td>
             <td class="font-mono text-xs">{{ d.facts.kernel or "–" }}</td>
+            {% set kl = d.facts.kernel_latest %}
+            <td class="font-mono text-xs">
+              {% if kl and d.facts.kernel and kl != d.facts.kernel %}<span class="chip chip-amber font-mono" title="Neuerer Kernel installiert – wird nach einem Neustart aktiv">{{ icon("power", "size-3") }}{{ kl }}</span>
+              {% else %}{{ kl or "–" }}{% endif %}
+            </td>
             <td>
               {% if d.facts.updates %}
                 <span class="chip chip-sky">{{ d.facts.updates }}</span>
