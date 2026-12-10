@@ -193,8 +193,7 @@ const scrollDown = () => { if (autoScroll) term.scrollTop = term.scrollHeight; }
 function setActionState(status) {
   const active = !FINAL.includes(status);
   const waiting = status === "waiting_input";
-  $("#composer").classList.toggle("hidden", !active);
-  $("#cancel-form").classList.toggle("hidden", !active);
+  $$("#composer, #cancel-form").forEach((el) => el.classList.toggle("hidden", !active || el.hasAttribute("data-locked")));
   $("#terminal-wrap").classList.toggle("waiting", waiting);
   $("#waiting-hint").classList.toggle("hidden", !waiting);
   $("#waiting-hint").classList.toggle("flex", waiting);
@@ -279,6 +278,13 @@ $$("[data-tabs]").forEach((box) => {
   }));
   filter.addEventListener("input", apply);
 });
+
+$$("[data-list-filter]").forEach((f) => f.addEventListener("input", () => {
+  const q = f.value.trim().toLowerCase();
+  $$("[data-filter-text]", $(f.dataset.listFilter)).forEach((el) => {
+    el.hidden = Boolean(q) && !el.dataset.filterText.toLowerCase().includes(q);
+  });
+}));
 
 /* ---------- mass action progress ---------- */
 function renderBatch() {

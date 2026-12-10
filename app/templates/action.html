@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_ui.html" import icon, pill, ts %}
+{% from "_ui.html" import icon, pill, ts with context %}
 {% block title %}Aktion #{{ a.id }}{% endblock %}
 {% block content %}
 <a href="/actions" class="text-sm text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100">← Aktionslog</a>
@@ -15,7 +15,7 @@
       · gestartet von {{ a.username }} · {{ ts(a.started) }}
     </p>
   </div>
-  <form method="post" action="/actions/{{ a.id }}/cancel" id="cancel-form" class="{{ 'hidden' if a.status not in ('queued', 'running', 'waiting_input') }}" data-confirm="Die laufende Aktion wird abgebrochen und die SSH-Sitzung geschlossen.">
+  <form method="post" action="/actions/{{ a.id }}/cancel" id="cancel-form" {{ "data-locked" if not can("action.cancel", a.device_id) }} class="{{ 'hidden' if a.status not in ('queued', 'running', 'waiting_input') or not can("action.cancel", a.device_id) }}" data-confirm="Die laufende Aktion wird abgebrochen und die SSH-Sitzung geschlossen.">
     <button class="btn btn-ghost text-rose-500">{{ icon("x") }} Abbrechen</button>
   </form>
 </div>
@@ -32,7 +32,7 @@
     <div class="skeleton-lines"><span></span><span></span><span></span></div>
   </div>
 
-  <form id="composer" class="composer {{ 'hidden' if a.status not in ('queued', 'running', 'waiting_input') }}" autocomplete="off">
+  <form id="composer" {{ "data-locked" if not can("action.answer", a.device_id) }} class="composer {{ 'hidden' if a.status not in ('queued', 'running', 'waiting_input') or not can("action.answer", a.device_id) }}" autocomplete="off">
     <div id="waiting-hint" class="mb-2 hidden items-center gap-2 text-xs font-medium text-amber-400">
       <span class="relative flex size-2"><span class="absolute inline-flex size-full animate-ping rounded-full bg-amber-400 opacity-75"></span><span class="relative inline-flex size-2 rounded-full bg-amber-400"></span></span>
       Der Server wartet auf eine Eingabe

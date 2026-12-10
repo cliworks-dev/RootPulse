@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon, field, modal, admin_tabs, check_row with context %}
+{% block title %}Rollen{% endblock %}
+{% block content %}
+<div class="flex flex-wrap items-end justify-between gap-4">
+  <div>
+    <h1 class="page-title">Benutzer & Rechte</h1>
+    <p class="page-sub">Eine Rolle bündelt Rechte – für alle Geräte oder nur für bestimmte Gerätegruppen.</p>
+  </div>
+  <button type="button" class="btn btn-primary" data-open="role-new">{{ icon("plus") }} Rolle anlegen</button>
+</div>
+{{ admin_tabs("/roles") }}
+
+{% macro role_form(action, r=None) -%}
+<form method="post" action="{{ action }}" class="space-y-5">
+  {% set locked = r and r.builtin %}
+  {% if locked %}
+  <p class="rounded-lg bg-indigo-500/10 p-3 text-sm text-indigo-700 dark:text-indigo-300">Die Administrator-Rolle hat immer alle Rechte auf allen Geräten. Hier lässt sich nur die LDAP-Zuordnung ändern.</p>
+  <input type="hidden" name="name" value="{{ r.name }}">
+  {% else %}
+  <div class="grid gap-4 sm:grid-cols-2">
+    {{ field("Name", "name", r.name if r, required=True) }}
+    {{ field("Beschreibung", "description", r.description if r) }}
+  </div>
+  <div>
+    <div class="label">Rechte</div>
+    <div class="mt-2 grid gap-4 sm:grid-cols-3">
+      {% for section, perms in PERMISSION_SECTIONS %}
+      <div>
+        <div class="px-2 text-xs font-semibold uppercase tracking-wider text-zinc-500">{{ section }}</div>
+        {% for p in perms %}{{ check_row("perms", p, PERMISSIONS[p][0], r and p in r.perms) }}{% endfor %}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  <div>
+    <div class="label">Gilt für</div>
+    <div class="mt-2 grid gap-2 sm:grid-cols-2">
+      <label class="choice"><input type="radio" name="scope" value="all" class="check" {{ "checked" if not r or r.all_devices }}><span class="text-sm">Alle Geräte</span></label>
+      <label class="choice"><input type="radio" name="scope" value="groups" class="check" {{ "checked" if r and not r.all_devices }}><span class="text-sm">Nur bestimmte Gerätegruppen</span></label>
+    </div>
+    <div class="scope-groups mt-2 rounded-xl border border-zinc-200 p-2 dark:border-white/10">
+      {% for g in groups %}{{ check_row("group_ids", g.id, g.name, r and g.id in r.groups) }}
+      {% else %}<p class="p-2 text-sm text-zinc-500">Noch keine Gerätegruppen – {% if has("groups.manage") %}<a href="/groups" class="text-indigo-500 hover:underline">jetzt anlegen</a>{% else %}ein Administrator muss sie anlegen{% endif %}.</p>{% endfor %}
+    </div>
+    <p class="mt-2 text-xs text-zinc-500">Der Geltungsbereich betrifft Geräte- und Aktionsrechte. Verwaltungsrechte gelten immer global. Jedes Geräterecht schließt das Ansehen dieser Geräte ein.</p>
+  </div>
+  {% endif %}
+  <label class="block">
+    <span class="label">LDAP-Gruppen <span class="font-normal text-zinc-500">(eine DN pro Zeile, optional)</span></span>
+    <textarea name="ldap_groups" rows="3" class="input mt-1.5 font-mono text-xs" placeholder="CN=RootPulse-Admins,OU=Gruppen,DC=firma,DC=local">{{ r.ldap|join("\n") if r }}</textarea>
+    <span class="mt-1 block text-xs text-zinc-500">Mitglieder dieser Gruppen dürfen sich per LDAP anmelden und erhalten diese Rolle.</span>
+  </label>
+  <div class="flex justify-end gap-2">
+    <button type="button" class="btn btn-ghost" data-close>Abbrechen</button>
+    <button class="btn btn-primary">{{ icon("check") }} Speichern</button>
+  </div>
+</form>
+{%- endmacro %}
+
+<div class="mt-6 grid gap-4 lg:grid-cols-2">
+  {% for r in roles %}
+  <section class="card p-5">
+    <div class="flex items-start gap-3">
+      <span class="grid size-10 shrink-0 place-items-center rounded-xl {{ 'bg-gradient-to-br from-indigo-500 to-fuchsia-500 text-white' if r.builtin else 'bg-zinc-500/10 text-zinc-500' }}">{{ icon("shield") }}</span>
+      <div class="min-w-0 flex-1">
+        <h2 class="font-semibold">{{ r.name }}</h2>
+        <p class="text-sm text-zinc-500">{{ r.description or "–" }}</p>
+      </div>
+      <button type="button" class="btn-icon" data-open="role-{{ r.id }}" title="Bearbeiten">{{ icon("pencil") }}</button>
+      {% if not r.builtin %}
+      <form method="post" action="/roles/{{ r.id }}/delete" data-confirm="Rolle „{{ r.name }}“ wird gelöscht. Benutzer verlieren die Rechte daraus.">
+        <button class="btn-icon text-rose-500" title="Löschen">{{ icon("trash") }}</button>
+      </form>
+      {% endif %}
+    </div>
+    <div class="mt-4 flex flex-wrap gap-1">
+      {% if r.builtin %}<span class="chip chip-sky">Alle Rechte</span>
+      {% else %}{% for p in r.perms %}<span class="chip">{{ PERMISSIONS[p][0] }}</span>{% else %}<span class="text-xs text-zinc-400">keine Rechte</span>{% endfor %}{% endif %}
+    </div>
+    <div class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-zinc-500">
+      <span class="flex items-center gap-1">{{ icon("server", "size-3.5") }}
+        {% if r.all_devices or r.builtin %}Alle Geräte{% else %}{% for gid in r.groups %}{{ group_names[gid] }}{{ ", " if not loop.last }}{% else %}<span class="text-rose-500">keine Gruppe – kein Gerät</span>{% endfor %}{% endif %}
+      </span>
+      <span class="flex items-center gap-1">{{ icon("users", "size-3.5") }} {{ r.users }} direkt</span>
+      {% if r.ldap %}<span class="flex items-center gap-1" title="{{ r.ldap|join('\n') }}">{{ icon("key", "size-3.5") }} {{ r.ldap|length }} LDAP-Gruppe(n)</span>{% endif %}
+    </div>
+  </section>
+  {% call modal("role-%d"|format(r.id), "Rolle " ~ r.name) %}{{ role_form("/roles/%d"|format(r.id), r) }}{% endcall %}
+  {% endfor %}
+</div>
+
+{% call modal("role-new", "Rolle anlegen") %}{{ role_form("/roles") }}{% endcall %}
+{% endblock %}

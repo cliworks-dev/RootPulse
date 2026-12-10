@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_ui.html" import icon, pill, ts, action_row, device_form, modal %}
+{% from "_ui.html" import icon, pill, ts, action_row, device_form, modal with context %}
 {% block title %}{{ d.name }}{% endblock %}
 {% block content %}
 {% set f = d.facts %}
@@ -12,14 +12,17 @@
         <h1 class="page-title">{{ d.name }}</h1>
         {{ pill(d.state, 'data-device-pill="%d"'|format(d.id)) }}
       </div>
+      {% if groups %}<div class="mt-1.5 flex flex-wrap gap-1.5">{% for g in groups %}<span class="chip chip-sky">{{ icon("layers", "size-3") }}{{ g }}</span>{% endfor %}</div>{% endif %}
       <p class="page-sub font-mono">{% if d.username %}{{ d.username }}@{{ d.host }}:{{ d.port }} → {{ "sudo -i" if d.use_sudo else "su " ~ d.root_username }}{% else %}{{ d.root_username }}@{{ d.host }}:{{ d.port }} (direkt){% endif %}</p>
     </div>
   </div>
   <div class="flex flex-wrap gap-2">
+    {% if can("device.edit", d.id) %}
     <button type="button" class="btn btn-ghost" data-open="device-edit">{{ icon("pencil") }} Bearbeiten</button>
     <form method="post" action="/devices/{{ d.id }}/delete" data-confirm="Gerät „{{ d.name }}“ wird gelöscht. Das Aktionslog bleibt erhalten.">
       <button class="btn btn-ghost text-rose-500">{{ icon("trash") }} Löschen</button>
     </form>
+    {% endif %}
   </div>
 </div>
 
@@ -29,12 +32,13 @@
       ("inventory", "refresh", "Version & Details abrufen", ""),
       ("update", "download", "apt-get update", ""),
       ("upgrade", "upgrade", "apt-get dist-upgrade", "Auf diesem Gerät wird ein System-Upgrade gestartet."),
-      ("reboot", "power", "Gerät neu starten", "Das Gerät wird sofort neu gestartet.")] %}
+      ("reboot", "power", "Gerät neu starten", "Das Gerät wird sofort neu gestartet.")] if can("action." ~ kind, d.id) %}
   <button class="action-tile" name="kind" value="{{ kind }}" {% if confirm %}data-confirm="{{ confirm }}"{% endif %}>
     <span class="action-tile-icon {{ 'text-rose-500' if kind == 'reboot' }}">{{ icon(ic) }}</span>
     <span class="text-left"><span class="block text-sm font-medium">{{ KINDS[kind] }}</span><span class="block text-xs text-zinc-500">{{ desc }}</span></span>
   </button>
   {% endfor %}
+  {% if can("action.custom", d.id) %}
   <button type="button" class="action-tile" data-open="custom-cmd">
     <span class="action-tile-icon">{{ icon("terminal") }}</span>
     <span class="text-left"><span class="block text-sm font-medium">Eigener Befehl</span><span class="block text-xs text-zinc-500">beliebig als root</span></span>
@@ -49,6 +53,7 @@
       <button class="btn btn-primary" name="kind" value="custom">{{ icon("terminal") }} Ausführen</button>
     </div>
   {% endcall %}
+  {% endif %}
 </form>
 
 <div class="mt-6 grid gap-6 lg:grid-cols-3">
@@ -118,9 +123,9 @@
       <h2 class="flex items-center gap-2 text-sm font-semibold">{{ icon("key") }} SSH-Host-Key</h2>
       {% if d.host_key %}
       <p class="mt-3 break-all font-mono text-xs text-zinc-500">{{ d.host_key[:80] }}…</p>
-      <form method="post" action="/devices/{{ d.id }}/reset-hostkey" class="mt-3" data-confirm="Nur zurücksetzen, wenn das Gerät neu installiert wurde. Beim nächsten Kontakt wird der neue Key ungeprüft übernommen.">
+      {% if can("device.edit", d.id) %}<form method="post" action="/devices/{{ d.id }}/reset-hostkey" class="mt-3" data-confirm="Nur zurücksetzen, wenn das Gerät neu installiert wurde. Beim nächsten Kontakt wird der neue Key ungeprüft übernommen.">
         <button class="btn btn-ghost btn-sm">Host-Key zurücksetzen</button>
-      </form>
+      </form>{% endif %}
       {% else %}
       <p class="mt-3 text-sm text-zinc-500">Wird beim ersten Kontakt gespeichert (Trust on first use).</p>
       {% endif %}
@@ -191,5 +196,5 @@
   {% else %}<div class="empty"><p>Noch keine Aktionen.</p></div>{% endif %}
 </section>
 
-{% call modal("device-edit", "Gerät bearbeiten") %}{{ device_form("/devices/%d"|format(d.id), d) }}{% endcall %}
+{% if can("device.edit", d.id) %}{% call modal("device-edit", "Gerät bearbeiten") %}{{ device_form("/devices/%d"|format(d.id), d) }}{% endcall %}{% endif %}
 {% endblock %}

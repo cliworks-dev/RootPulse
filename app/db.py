@@ -15,7 +15,13 @@ CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY,
     username TEXT NOT NULL UNIQUE,
     pw_hash TEXT NOT NULL,
-    created REAL NOT NULL
+    created REAL NOT NULL,
+    source TEXT NOT NULL DEFAULT 'local',
+    display_name TEXT NOT NULL DEFAULT '',
+    ldap_dn TEXT NOT NULL DEFAULT '',
+    ldap_role_ids TEXT NOT NULL DEFAULT '[]',
+    last_login REAL,
+    disabled INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS devices (
     id INTEGER PRIMARY KEY,
@@ -56,6 +62,44 @@ CREATE TABLE IF NOT EXISTS action_log (
     username TEXT
 );
 CREATE INDEX IF NOT EXISTS action_log_action ON action_log(action_id, id);
+CREATE TABLE IF NOT EXISTS device_groups (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS device_group_members (
+    group_id INTEGER NOT NULL REFERENCES device_groups(id) ON DELETE CASCADE,
+    device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    PRIMARY KEY (group_id, device_id)
+);
+CREATE TABLE IF NOT EXISTS roles (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL DEFAULT '',
+    permissions TEXT NOT NULL DEFAULT '[]',
+    all_devices INTEGER NOT NULL DEFAULT 1,
+    builtin INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS role_device_groups (
+    role_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+    group_id INTEGER NOT NULL REFERENCES device_groups(id) ON DELETE CASCADE,
+    PRIMARY KEY (role_id, group_id)
+);
+CREATE TABLE IF NOT EXISTS user_roles (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, role_id)
+);
+CREATE TABLE IF NOT EXISTS ldap_group_roles (
+    id INTEGER PRIMARY KEY,
+    group_dn TEXT NOT NULL,
+    role_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+    UNIQUE (group_dn, role_id)
+);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS device_packages (
     device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
@@ -68,14 +112,23 @@ CREATE TABLE IF NOT EXISTS device_packages (
 """
 
 
+def _add_column(table: str, column: str, ddl: str):
+    if column not in {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+
+
 def init():
     conn.executescript(SCHEMA)
     # migrations for databases created by older versions
-    if "use_sudo" not in {r["name"] for r in conn.execute("PRAGMA table_info(devices)")}:
-        conn.execute("ALTER TABLE devices ADD COLUMN use_sudo INTEGER NOT NULL DEFAULT 0")
-    if "batch_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(actions)")}:
-        conn.execute("ALTER TABLE actions ADD COLUMN batch_id TEXT")
+    _add_column("devices", "use_sudo", "INTEGER NOT NULL DEFAULT 0")
+    _add_column("actions", "batch_id", "TEXT")
     conn.execute("CREATE INDEX IF NOT EXISTS actions_batch ON actions(batch_id)")
+    _add_column("users", "source", "TEXT NOT NULL DEFAULT 'local'")
+    _add_column("users", "display_name", "TEXT NOT NULL DEFAULT ''")
+    _add_column("users", "ldap_dn", "TEXT NOT NULL DEFAULT ''")
+    _add_column("users", "ldap_role_ids", "TEXT NOT NULL DEFAULT '[]'")
+    _add_column("users", "last_login", "REAL")
+    _add_column("users", "disabled", "INTEGER NOT NULL DEFAULT 0")
 
 
 def q(sql, *args):

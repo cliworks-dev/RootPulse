@@ -17,6 +17,19 @@ oder *Fehler beim letzten Lauf*. Alternativ Geräte per Checkbox auswählen. Ger
 übersprungen; höchstens `ROOTPULSE_PARALLEL` (Standard 10) SSH-Sitzungen laufen gleichzeitig, der Rest wartet in der
 Warteschlange. Jede Massenaktion hat eine Fortschrittsseite mit Live-Zählern und „Alle abbrechen“.
 
+## Benutzer, Rollen und LDAP
+
+- **Rollen** bündeln Rechte: Geräte ansehen/bearbeiten/anlegen, jede Aktion einzeln (Inventar, apt update, Upgrade,
+  Neustart, eigene Befehle, Rückfragen beantworten, Abbrechen) sowie Verwaltung (Gerätegruppen, Benutzer & Rollen,
+  LDAP, RootPulse-Update). Mitgeliefert: *Administrator* (immer alles), *Operator*, *Nur lesen*.
+- **Gerätegruppen** begrenzen eine Rolle auf bestimmte Geräte (z.B. „Team Web darf nur Webserver upgraden“) und sind
+  zugleich Ziele für Massenaktionen. Ein Gerät kann in mehreren Gruppen sein.
+- **LDAP / Active Directory** ist optional (*Benutzer & Rechte → LDAP*). Anmelden dürfen nur Mitglieder von Gruppen,
+  die in einer Rolle hinterlegt sind (verschachtelte AD-Gruppen werden aufgelöst), oder einzeln freigegebene
+  Benutzer. Rollen aus Gruppen werden bei jedem Login neu gelesen. Lokale Benutzer funktionieren immer weiter und
+  haben bei gleichem Namen Vorrang; mindestens ein lokaler Administrator bleibt immer erhalten.
+- Beim Update von einer älteren Version werden alle bestehenden Benutzer Administratoren.
+
 ## Installation mit Portainer
 
 1. **GitHub-Token anlegen:** GitHub → Settings → Developer settings → Personal access tokens (classic) →
@@ -93,5 +106,5 @@ Rückfrage ausprobieren: Eigener Befehl `printf "Weiter? [y/N] "; read a; echo "
 ## Tests
 
 ```bash
-python tests/test_ssh_parse.py   # oder: pytest
+python tests/test_ssh_parse.py && python tests/test_access.py   # oder: pytest
 ```

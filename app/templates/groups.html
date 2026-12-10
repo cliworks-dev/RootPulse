@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon, field, modal, check_row with context %}
+{% block title %}Gerätegruppen{% endblock %}
+{% block content %}
+<div class="flex flex-wrap items-end justify-between gap-4">
+  <div>
+    <h1 class="page-title">Gerätegruppen</h1>
+    <p class="page-sub">Gruppen begrenzen, auf welchen Geräten eine Rolle gilt, und sind Ziele für Massenaktionen. Ein Gerät kann in mehreren Gruppen sein.</p>
+  </div>
+  <button type="button" class="btn btn-primary" data-open="group-new">{{ icon("plus") }} Gruppe anlegen</button>
+</div>
+
+{% macro group_form(action, g=None) -%}
+<form method="post" action="{{ action }}" class="space-y-5">
+  <div class="grid gap-4 sm:grid-cols-2">
+    {{ field("Name", "name", g.name if g, required=True, placeholder="z.B. Webserver") }}
+    {{ field("Beschreibung", "description", g.description if g) }}
+  </div>
+  <div>
+    <div class="label">Geräte</div>
+    <input type="search" class="input mt-1.5" placeholder="Filtern …" data-list-filter="#members-{{ g.id if g else 'new' }}">
+    <div id="members-{{ g.id if g else 'new' }}" class="mt-2 grid max-h-72 gap-0.5 overflow-y-auto rounded-xl border border-zinc-200 p-2 sm:grid-cols-2 dark:border-white/10">
+      {% for d in devices %}<div data-filter-text="{{ d.name }} {{ d.host }}">{{ check_row("device_ids", d.id, d.name, g and d.id in g.members, d.host) }}</div>
+      {% else %}<p class="p-2 text-sm text-zinc-500">Noch keine Geräte.</p>{% endfor %}
+    </div>
+  </div>
+  <div class="flex justify-end gap-2">
+    <button type="button" class="btn btn-ghost" data-close>Abbrechen</button>
+    <button class="btn btn-primary">{{ icon("check") }} Speichern</button>
+  </div>
+</form>
+{%- endmacro %}
+
+{% if groups %}
+<div class="mt-8 grid gap-4 lg:grid-cols-2">
+  {% for g in groups %}
+  <section class="card p-5">
+    <div class="flex items-start gap-3">
+      <span class="grid size-10 shrink-0 place-items-center rounded-xl bg-sky-500/10 text-sky-500">{{ icon("layers") }}</span>
+      <div class="min-w-0 flex-1">
+        <h2 class="font-semibold">{{ g.name }}</h2>
+        <p class="text-sm text-zinc-500">{{ g.description or (g.members|length ~ " Gerät(e)") }}</p>
+      </div>
+      <button type="button" class="btn-icon" data-open="group-{{ g.id }}" title="Bearbeiten">{{ icon("pencil") }}</button>
+      <form method="post" action="/groups/{{ g.id }}/delete" data-confirm="Gruppe „{{ g.name }}“ wird gelöscht. Die Geräte bleiben erhalten.">
+        <button class="btn-icon text-rose-500" title="Löschen">{{ icon("trash") }}</button>
+      </form>
+    </div>
+    <div class="mt-4 flex flex-wrap gap-1">
+      {% for did in g.members|sort %}<a href="/devices/{{ did }}" class="chip hover:ring-1 hover:ring-zinc-500/30">{{ device_names[did] }}</a>
+      {% else %}<span class="text-xs text-zinc-400">keine Geräte</span>{% endfor %}
+    </div>
+  </section>
+  {% call modal("group-%d"|format(g.id), "Gruppe " ~ g.name) %}{{ group_form("/groups/%d"|format(g.id), g) }}{% endcall %}
+  {% endfor %}
+</div>
+{% else %}
+<div class="card empty mt-8 py-16">
+  <span class="grid size-12 place-items-center rounded-2xl bg-sky-500/10 text-sky-500">{{ icon("layers", "size-6") }}</span>
+  <p class="font-medium text-zinc-700 dark:text-zinc-200">Noch keine Gerätegruppen</p>
+  <p>Zum Beispiel „Webserver“ oder „Standort Wien“ – dann gezielt Rechte darauf vergeben.</p>
+</div>
+{% endif %}
+
+{% call modal("group-new", "Gruppe anlegen") %}{{ group_form("/groups") }}{% endcall %}
+{% endblock %}

@@ -1,4 +1,4 @@
-{% from "_ui.html" import icon %}<!doctype html>
+{% from "_ui.html" import icon with context %}<!doctype html>
 <html lang="de" class="h-full">
 <head>
   <meta charset="utf-8">
@@ -22,8 +22,13 @@
     </span>
   </a>
   <nav class="flex flex-col gap-1">
-    {% for href, label, ic in [("/", "Dashboard", "dashboard"), ("/devices", "Geräte", "server"), ("/actions", "Aktionslog", "list"), ("/users", "Benutzer", "users"), ("/system", "System", "download")] %}
-    <a href="{{ href }}" class="nav-link {{ 'active' if (path == href or (href != '/' and path.startswith(href))) }}">{{ icon(ic) }} {{ label }}</a>
+    {% set admin_href = "/users" if has("users.manage") else "/ldap" %}
+    {% for href, label, ic, show in [
+        ("/", "Dashboard", "dashboard", true), ("/devices", "Geräte", "server", true),
+        ("/groups", "Gerätegruppen", "layers", has("groups.manage")), ("/actions", "Aktionslog", "list", true),
+        (admin_href, "Benutzer & Rechte", "users", has("users.manage") or has("ldap.manage")),
+        ("/system", "System", "download", has("system.update"))] if show %}
+    <a href="{{ href }}" class="nav-link {{ 'active' if (path == href or (href != '/' and path.startswith(href)) or (href == admin_href and path in ('/users', '/roles', '/ldap'))) }}">{{ icon(ic) }} {{ label }}</a>
     {% endfor %}
   </nav>
 
@@ -37,13 +42,18 @@
     </span>
   </a>
 
+  {% if has("system.update") %}
   <a href="/system" class="mt-auto flex items-center justify-between rounded-xl px-3 py-2 text-xs text-zinc-500 transition hover:bg-zinc-500/10">
     <span class="font-mono">{{ version }}</span>
     {% if update_available %}<span class="pill pill-running"><span class="dot"></span>Update verfügbar</span>{% endif %}
   </a>
+  {% else %}<span class="mt-auto px-3 py-2 font-mono text-xs text-zinc-500">{{ version }}</span>{% endif %}
   <div class="flex items-center gap-2 border-t border-zinc-200 pt-4 dark:border-white/5">
     <span class="grid size-8 place-items-center rounded-full bg-zinc-200 text-xs font-semibold uppercase dark:bg-white/10">{{ user.username[:2] }}</span>
-    <span class="min-w-0 flex-1 truncate text-sm font-medium">{{ user.username }}</span>
+    <span class="min-w-0 flex-1">
+      <span class="block truncate text-sm font-medium">{{ user.display_name or user.username }}</span>
+      {% if user.source == "ldap" %}<span class="block text-[11px] text-zinc-500">LDAP</span>{% endif %}
+    </span>
     <button type="button" class="btn-icon" data-theme-toggle title="Theme wechseln">
       <span class="dark:hidden">{{ icon("moon") }}</span><span class="hidden dark:inline">{{ icon("sun") }}</span>
     </button>

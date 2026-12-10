@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon, field, admin_tabs, check_row with context %}
+{% block title %}LDAP{% endblock %}
+{% block content %}
+<div class="flex flex-wrap items-end justify-between gap-4">
+  <div>
+    <h1 class="page-title">Benutzer & Rechte</h1>
+    <p class="page-sub">Optionale Anmeldung über Active Directory / LDAP. Lokale Benutzer funktionieren immer weiter.</p>
+  </div>
+  {% if cfg.enabled %}<span class="pill pill-success"><span class="dot"></span>LDAP aktiv</span>
+  {% else %}<span class="pill pill-muted"><span class="dot"></span>LDAP aus</span>{% endif %}
+</div>
+{{ admin_tabs("/ldap") }}
+
+<div class="mt-6 grid gap-6 xl:grid-cols-5">
+  <form method="post" action="/ldap" class="card space-y-5 p-6 xl:col-span-3">
+    {{ check_row("enabled", 1, "LDAP-Anmeldung aktivieren", cfg.enabled) }}
+    <fieldset class="space-y-4">
+      {{ field("Server", "url", cfg.url, placeholder="ldaps://dc01.firma.local ldaps://dc02.firma.local") }}
+      <p class="-mt-2 text-xs text-zinc-500">Mehrere Domain Controller mit Leerzeichen trennen. <code>ldaps://</code> (Port 636) oder <code>ldap://</code> mit StartTLS verwenden – sonst gehen Passwörter im Klartext übers Netz.</p>
+      <div class="flex flex-wrap gap-x-6">
+        {{ check_row("start_tls", 1, "StartTLS (bei ldap://)", cfg.start_tls) }}
+        {{ check_row("verify_cert", 1, "Zertifikat prüfen", cfg.verify_cert) }}
+      </div>
+      <div class="grid gap-4 sm:grid-cols-2">
+        {{ field("Dienstkonto (Bind-DN)", "bind_dn", cfg.bind_dn, placeholder="CN=svc-rootpulse,OU=Service,DC=firma,DC=local") }}
+        {{ field("Passwort Dienstkonto", "bind_password", type="password", placeholder="unverändert" if has_bind_pw else "", attrs='autocomplete="new-password"') }}
+      </div>
+      {{ field("Base-DN", "base_dn", cfg.base_dn, placeholder="DC=firma,DC=local") }}
+      <details class="rounded-xl border border-zinc-200 p-4 dark:border-white/10">
+        <summary class="cursor-pointer text-sm font-medium">Erweitert</summary>
+        <div class="mt-4 space-y-4">
+          {{ field("Benutzerfilter", "user_filter", cfg.user_filter) }}
+          <div class="grid gap-4 sm:grid-cols-2">
+            {{ field("Login-Attribut", "login_attr", cfg.login_attr) }}
+            {{ field("Timeout (Sekunden)", "timeout", cfg.timeout, type="number", attrs='min="1" max="60"') }}
+          </div>
+          {{ check_row("nested", 1, "Verschachtelte Gruppen auflösen", cfg.nested, "(Active Directory, LDAP_MATCHING_RULE_IN_CHAIN)") }}
+        </div>
+      </details>
+    </fieldset>
+    <div class="flex justify-end"><button class="btn btn-primary">{{ icon("check") }} Speichern</button></div>
+  </form>
+
+  <div class="space-y-6 xl:col-span-2">
+    <form method="post" action="/ldap/test" class="card space-y-4 p-6">
+      <h2 class="font-semibold">Verbindung testen</h2>
+      <p class="text-sm text-zinc-500">Testet die gespeicherten Einstellungen. Optional mit Test-Login, um Gruppen und Rollen eines Benutzers zu sehen.</p>
+      {{ field("Benutzer (optional)", "test_user", attrs='autocomplete="off"') }}
+      {{ field("Passwort", "test_password", type="password", attrs='autocomplete="off"') }}
+      <div class="flex justify-end"><button class="btn btn-ghost">{{ icon("pulse") }} Testen</button></div>
+      {% if result %}
+      <div class="rounded-xl p-4 text-sm {{ 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' if result.ok else 'bg-rose-500/10 text-rose-700 dark:text-rose-300' }}">
+        {% for line in result.lines %}<p>{{ line }}</p>{% endfor %}
+      </div>
+      {% if result.info %}
+      <dl class="space-y-2 text-sm">
+        <div><dt class="text-xs text-zinc-500">DN</dt><dd class="break-all font-mono text-xs">{{ result.info.dn }}</dd></div>
+        <div><dt class="text-xs text-zinc-500">Rollen</dt><dd>{% for r in result.roles %}<span class="chip chip-sky">{{ r }}</span> {% else %}–{% endfor %}</dd></div>
+        <div><dt class="text-xs text-zinc-500">Gruppen ({{ result.info.groups|length }})</dt>
+          <dd class="mt-1 max-h-56 space-y-1 overflow-y-auto">{% for g in result.info.groups %}<div class="break-all rounded bg-zinc-500/5 px-2 py-1 font-mono text-xs">{{ g }}</div>{% endfor %}</dd></div>
+      </dl>
+      {% endif %}
+      {% endif %}
+    </form>
+
+    <section class="card p-6">
+      <h2 class="font-semibold">Wer darf sich anmelden?</h2>
+      <p class="mt-1 text-sm text-zinc-500">Nur Mitglieder dieser Gruppen – plus einzeln <a href="/users" class="text-indigo-500 hover:underline">freigegebene Benutzer</a>. Zuordnung in den <a href="/roles" class="text-indigo-500 hover:underline">Rollen</a>.</p>
+      <ul class="mt-4 space-y-2">
+        {% for m in mappings %}
+        <li class="flex items-center gap-2 text-sm"><span class="chip chip-sky shrink-0">{{ m.name }}</span><span class="min-w-0 break-all font-mono text-xs text-zinc-500">{{ m.group_dn }}</span></li>
+        {% else %}<li class="text-sm text-zinc-500">Noch keine Gruppe zugeordnet – niemand kann sich per LDAP anmelden.</li>{% endfor %}
+      </ul>
+    </section>
+  </div>
+</div>
+{% endblock %}

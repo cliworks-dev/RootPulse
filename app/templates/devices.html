@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_ui.html" import icon, pill, ts, device_form, modal, mass_action_form %}
+{% from "_ui.html" import icon, pill, ts, device_form, modal, mass_action_form with context %}
 {% block title %}Geräte{% endblock %}
 {% block content %}
 <div class="flex flex-wrap items-end justify-between gap-4">
@@ -8,8 +8,9 @@
     <p class="page-sub">{{ devices|length }} Gerät(e) · alle Befehle laufen per SSH als root.</p>
   </div>
   <div class="flex flex-wrap gap-2">
-    {% if devices %}<button type="button" class="btn btn-ghost" data-open="mass-action">{{ icon("list") }} Massenaktion</button>{% endif %}
-    <button type="button" class="btn btn-primary" data-open="device-new">{{ icon("plus") }} Gerät hinzufügen</button>
+    {% set any_action = has("action.inventory") or has("action.update") or has("action.upgrade") or has("action.reboot") or has("action.custom") %}
+    {% if devices and any_action %}<button type="button" class="btn btn-ghost" data-open="mass-action">{{ icon("list") }} Massenaktion</button>{% endif %}
+    {% if has("device.create") %}<button type="button" class="btn btn-primary" data-open="device-new">{{ icon("plus") }} Gerät hinzufügen</button>{% endif %}
   </div>
 </div>
 
@@ -17,11 +18,11 @@
   <div class="bulk-bar" id="bulk-bar">
     <span class="text-sm"><b id="bulk-count">0</b> ausgewählt</span>
     <span class="mx-1 h-5 w-px bg-zinc-300 dark:bg-white/10"></span>
-    <button class="btn btn-ghost btn-sm" name="kind" value="inventory" data-bulk>{{ icon("refresh") }} Inventar</button>
-    <button class="btn btn-ghost btn-sm" name="kind" value="update" data-bulk>{{ icon("download") }} apt update</button>
-    <button class="btn btn-ghost btn-sm" name="kind" value="upgrade" data-bulk data-confirm="Auf allen ausgewählten Geräten wird ein System-Upgrade gestartet.">{{ icon("upgrade") }} Upgrade</button>
-    <button type="button" class="btn btn-ghost btn-sm" data-open="custom-cmd" data-bulk>{{ icon("terminal") }} Befehl</button>
-    <button class="btn btn-ghost btn-sm text-rose-500" name="kind" value="reboot" data-bulk data-confirm="Alle ausgewählten Geräte werden neu gestartet.">{{ icon("power") }} Neustart</button>
+    {% if has("action.inventory") %}<button class="btn btn-ghost btn-sm" name="kind" value="inventory" data-bulk>{{ icon("refresh") }} Inventar</button>{% endif %}
+    {% if has("action.update") %}<button class="btn btn-ghost btn-sm" name="kind" value="update" data-bulk>{{ icon("download") }} apt update</button>{% endif %}
+    {% if has("action.upgrade") %}<button class="btn btn-ghost btn-sm" name="kind" value="upgrade" data-bulk data-confirm="Auf allen ausgewählten Geräten wird ein System-Upgrade gestartet.">{{ icon("upgrade") }} Upgrade</button>{% endif %}
+    {% if has("action.custom") %}<button type="button" class="btn btn-ghost btn-sm" data-open="custom-cmd" data-bulk>{{ icon("terminal") }} Befehl</button>{% endif %}
+    {% if has("action.reboot") %}<button class="btn btn-ghost btn-sm text-rose-500" name="kind" value="reboot" data-bulk data-confirm="Alle ausgewählten Geräte werden neu gestartet.">{{ icon("power") }} Neustart</button>{% endif %}
   </div>
 
   {% call modal("custom-cmd", "Eigenen Befehl als root ausführen") %}
@@ -80,8 +81,10 @@
   <div class="card empty py-16">
     <span class="grid size-12 place-items-center rounded-2xl bg-indigo-500/10 text-indigo-500">{{ icon("server", "size-6") }}</span>
     <p class="font-medium text-zinc-700 dark:text-zinc-200">Noch keine Geräte</p>
+    {% if has("device.create") %}
     <p>Füge dein erstes Linux-Gerät hinzu – die Verbindung wird sofort getestet.</p>
     <button type="button" class="btn btn-primary mt-2" data-open="device-new">{{ icon("plus") }} Gerät hinzufügen</button>
+    {% else %}<p>Dir sind noch keine Geräte freigegeben.</p>{% endif %}
   </div>
   {% endif %}
 </form>

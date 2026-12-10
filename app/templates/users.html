@@ -1,50 +1,118 @@
 {% extends "base.html" %}
-{% from "_ui.html" import icon, ts, field, modal %}
+{% from "_ui.html" import icon, ts, field, modal, admin_tabs, check_row with context %}
 {% block title %}Benutzer{% endblock %}
 {% block content %}
 <div class="flex flex-wrap items-end justify-between gap-4">
   <div>
-    <h1 class="page-title">Benutzer</h1>
-    <p class="page-sub">Wer RootPulse bedienen darf. Alle Benutzer haben volle Rechte.</p>
+    <h1 class="page-title">Benutzer & Rechte</h1>
+    <p class="page-sub">Wer RootPulse bedienen darf – und was. Rechte kommen über Rollen.</p>
   </div>
-  <button type="button" class="btn btn-primary" data-open="user-new">{{ icon("plus") }} Benutzer anlegen</button>
+  <div class="flex flex-wrap gap-2">
+    {% if ldap_enabled %}<button type="button" class="btn btn-ghost" data-open="user-ldap">{{ icon("key") }} LDAP-Benutzer freigeben</button>{% endif %}
+    <button type="button" class="btn btn-primary" data-open="user-new">{{ icon("plus") }} Lokaler Benutzer</button>
+  </div>
 </div>
+{{ admin_tabs("/users") }}
 
-<div class="mt-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-  {% for u in users %}
-  <div class="card flex items-center gap-4 p-5">
-    <span class="grid size-11 place-items-center rounded-full bg-gradient-to-br from-indigo-500/20 to-fuchsia-500/20 text-sm font-semibold uppercase text-indigo-600 dark:text-indigo-300">{{ u.username[:2] }}</span>
-    <div class="min-w-0 flex-1">
-      <div class="truncate font-medium">{{ u.username }}{% if u.id == user.id %} <span class="chip chip-sky ml-1">Du</span>{% endif %}</div>
-      <div class="text-xs text-zinc-500">seit {{ ts(u.created, "ago") }}</div>
-    </div>
-    <button type="button" class="btn-icon" data-open="pw-{{ u.id }}" title="Passwort ändern">{{ icon("key") }}</button>
-    {% if u.id != user.id %}
-    <form method="post" action="/users/{{ u.id }}/delete" data-confirm="Benutzer „{{ u.username }}“ wird gelöscht.">
-      <button class="btn-icon text-rose-500" title="Löschen">{{ icon("trash") }}</button>
-    </form>
+{% macro role_checks(selected=()) -%}
+<div>
+  <div class="label">Rollen</div>
+  <div class="mt-1.5 grid gap-0.5 sm:grid-cols-2">
+    {% for r in roles %}{{ check_row("role_ids", r.id, r.name, r.id in selected) }}{% endfor %}
+  </div>
+</div>
+{%- endmacro %}
+
+<div class="mt-6 card overflow-hidden">
+  <div class="overflow-x-auto">
+    <table class="table">
+      <thead><tr><th>Benutzer</th><th>Quelle</th><th>Rollen</th><th>Letzter Login</th><th class="w-24"></th></tr></thead>
+      <tbody>
+        {% for u in users %}
+        <tr class="{{ 'opacity-50' if u.disabled }}">
+          <td>
+            <div class="flex items-center gap-3">
+              <span class="grid size-9 place-items-center rounded-full bg-gradient-to-br from-indigo-500/20 to-fuchsia-500/20 text-xs font-semibold uppercase text-indigo-600 dark:text-indigo-300">{{ u.username[:2] }}</span>
+              <div class="min-w-0">
+                <div class="font-medium">{{ u.username }}{% if u.id == user.id %} <span class="chip chip-sky ml-1">Du</span>{% endif %}{% if u.disabled %} <span class="chip chip-rose ml-1">{{ icon("lock", "size-3") }} gesperrt</span>{% endif %}</div>
+                {% if u.display_name %}<div class="text-xs text-zinc-500">{{ u.display_name }}</div>{% endif %}
+              </div>
+            </div>
+          </td>
+          <td>{% if u.source == "ldap" %}<span class="chip chip-amber" title="{{ u.ldap_dn }}">LDAP</span>{% else %}<span class="chip">Lokal</span>{% endif %}</td>
+          <td>
+            <div class="flex flex-wrap gap-1">
+              {% for rid in u.roles %}<span class="chip chip-sky">{{ role_names[rid] }}</span>{% endfor %}
+              {% for rid in u.ldap_roles if rid in role_names and rid not in u.roles %}<span class="chip chip-amber" title="über LDAP-Gruppe">{{ role_names[rid] }}</span>{% endfor %}
+              {% if not u.roles and not u.ldap_roles %}<span class="text-xs text-zinc-400">keine</span>{% endif %}
+            </div>
+          </td>
+          <td class="text-zinc-500">{{ ts(u.last_login, "ago") }}</td>
+          <td>
+            <div class="flex justify-end gap-1">
+              <button type="button" class="btn-icon" data-open="user-{{ u.id }}" title="Bearbeiten">{{ icon("pencil") }}</button>
+              {% if u.id != user.id %}
+              <form method="post" action="/users/{{ u.id }}/delete" data-confirm="Benutzer „{{ u.username }}“ wird gelöscht.">
+                <button class="btn-icon text-rose-500" title="Löschen">{{ icon("trash") }}</button>
+              </form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+<p class="mt-3 text-xs text-zinc-500">
+  <span class="chip chip-sky">Rolle</span> direkt zugewiesen ·
+  <span class="chip chip-amber">Rolle</span> über LDAP-Gruppe (wird bei jedem Login neu gelesen).
+  Mindestens ein aktiver lokaler Benutzer muss Administrator bleiben.
+</p>
+
+{% for u in users %}
+{% call modal("user-%d"|format(u.id), "Benutzer " ~ u.username) %}
+  <form method="post" action="/users/{{ u.id }}" class="space-y-5">
+    {{ role_checks(u.roles) }}
+    {% if u.source == "ldap" %}
+    <p class="text-xs text-zinc-500">Zusätzlich gelten die Rollen aus den LDAP-Gruppen{% if u.ldap_roles %}: {% for rid in u.ldap_roles if rid in role_names %}{{ role_names[rid] }}{{ ", " if not loop.last }}{% endfor %}{% endif %}.</p>
+    {% else %}
+    {{ field("Neues Passwort", "password", type="password", placeholder="leer = unverändert", attrs='minlength="8" autocomplete="new-password"') }}
     {% endif %}
-  </div>
-  {% call modal("pw-%d"|format(u.id), "Passwort für " ~ u.username) %}
-    <form method="post" action="/users/{{ u.id }}/password" class="space-y-5">
-      {{ field("Neues Passwort", "password", type="password", required=True, attrs='minlength="8" autocomplete="new-password"') }}
-      <div class="flex justify-end gap-2">
-        <button type="button" class="btn btn-ghost" data-close>Abbrechen</button>
-        <button class="btn btn-primary">Speichern</button>
-      </div>
-    </form>
-  {% endcall %}
-  {% endfor %}
-</div>
+    {% if u.id != user.id %}{{ check_row("disabled", 1, "Benutzer sperren", u.disabled, "– Anmeldung und laufende Sitzungen werden blockiert") }}{% endif %}
+    <div class="flex justify-end gap-2">
+      <button type="button" class="btn btn-ghost" data-close>Abbrechen</button>
+      <button class="btn btn-primary">{{ icon("check") }} Speichern</button>
+    </div>
+  </form>
+{% endcall %}
+{% endfor %}
 
-{% call modal("user-new", "Benutzer anlegen") %}
+{% call modal("user-new", "Lokalen Benutzer anlegen") %}
   <form method="post" action="/users" class="space-y-5">
+    <input type="hidden" name="source" value="local">
     {{ field("Benutzername", "username", required=True, attrs='autocomplete="off"') }}
     {{ field("Passwort", "password", type="password", required=True, attrs='minlength="8" autocomplete="new-password"') }}
+    {{ role_checks() }}
     <div class="flex justify-end gap-2">
       <button type="button" class="btn btn-ghost" data-close>Abbrechen</button>
       <button class="btn btn-primary">{{ icon("plus") }} Anlegen</button>
     </div>
   </form>
 {% endcall %}
+
+{% if ldap_enabled %}
+{% call modal("user-ldap", "LDAP-Benutzer freigeben") %}
+  <form method="post" action="/users" class="space-y-5">
+    <input type="hidden" name="source" value="ldap">
+    {{ field("Benutzername im Verzeichnis", "username", required=True, placeholder="z.B. m.mustermann", attrs='autocomplete="off"') }}
+    <p class="text-xs text-zinc-500">Für einzelne Benutzer, die nicht über eine LDAP-Gruppe freigegeben sind. Die Anmeldung erfolgt mit dem Verzeichnis-Passwort.</p>
+    {{ role_checks() }}
+    <div class="flex justify-end gap-2">
+      <button type="button" class="btn btn-ghost" data-close>Abbrechen</button>
+      <button class="btn btn-primary">{{ icon("check") }} Freigeben</button>
+    </div>
+  </form>
+{% endcall %}
+{% endif %}
 {% endblock %}

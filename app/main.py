@@ -3,7 +3,7 @@ import json
 import os
 import secrets
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -13,11 +13,12 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import crypto, db, jobs, updater
+from . import crypto, db, jobs, ldap_auth, rbac, updater
 
 BASE = Path(__file__).parent
 templates = Jinja2Templates(directory=BASE / "templates")
-templates.env.globals.update(STATUS=jobs.STATUS, KINDS=jobs.KIND_LABELS, PARALLEL=jobs.PARALLEL)
+templates.env.globals.update(STATUS=jobs.STATUS, KINDS=jobs.KIND_LABELS, PARALLEL=jobs.PARALLEL,
+                              PERMISSIONS=rbac.PERMISSIONS, PERMISSION_SECTIONS=rbac.PERMISSION_SECTIONS)
 
 
 def _bytes(n):
@@ -38,12 +39,16 @@ async def lifespan(app):
     db.init()
     db.x(f"UPDATE actions SET status='interrupted', finished=? WHERE status IN {jobs.ACTIVE_SQL}",
          time.time())
-    if not db.q1("SELECT 1 FROM users"):
+    created = None
+    if not db.q1("SELECT 1 FROM users WHERE source='local'"):
         user = os.environ.get("ROOTPULSE_ADMIN_USER") or "admin"
         pw = os.environ.get("ROOTPULSE_ADMIN_PASSWORD") or secrets.token_urlsafe(12)
-        db.x("INSERT INTO users(username, pw_hash, created) VALUES (?,?,?)", user, crypto.hash_pw(pw), time.time())
+        created = db.x("INSERT INTO users(username, pw_hash, created) VALUES (?,?,?)", user, crypto.hash_pw(pw), time.time())
         if not os.environ.get("ROOTPULSE_ADMIN_PASSWORD"):
             print(f"*** Initialer Admin-Zugang: {user} / {pw} ***", flush=True)
+    rbac.seed()  # first start after the upgrade: every existing user becomes Administrator
+    if created:
+        db.x("INSERT OR IGNORE INTO user_roles(user_id, role_id) VALUES (?,?)", created, rbac.admin_role_id())
     check_task = asyncio.create_task(updater.check_loop())
     yield
     check_task.cancel()
@@ -66,13 +71,44 @@ async def _login_required(request, exc):
     return RedirectResponse("/login", 303)
 
 
+class Forbidden(Exception):
+    pass
+
+
+@app.exception_handler(Forbidden)
+async def _forbidden(request, exc):
+    flash(request, "Dafür fehlt dir die Berechtigung.", "error")
+    return RedirectResponse("/", 303)
+
+
+def load_user(uid) -> dict | None:
+    """Session user with effective permissions, or None if deleted, disabled or LDAP was switched off."""
+    u = uid and db.q1("SELECT * FROM users WHERE id=?", uid)
+    if not u or u["disabled"] or (u["source"] == "ldap" and not ldap_auth.load()["enabled"]):
+        return None
+    return {"id": u["id"], "username": u["username"], "display_name": u["display_name"], "source": u["source"],
+            "acc": rbac.Access(rbac.user_role_ids(u))}
+
+
 async def current_user(request: Request):
-    uid = request.session.get("uid")
-    user = uid and db.q1("SELECT id, username FROM users WHERE id=?", uid)
+    user = load_user(request.session.get("uid"))
     if not user:
         request.session.clear()
         raise LoginRequired()
     return user
+
+
+def require(perm: str):
+    async def dep(user=Depends(current_user)):
+        if not user["acc"].has(perm):
+            raise Forbidden()
+        return user
+    return dep
+
+
+def check(user, perm: str, device_id=None):
+    if not user["acc"].can(perm, device_id):
+        raise Forbidden()
 
 
 def flash(request: Request, msg: str, kind: str = "success"):
@@ -84,9 +120,10 @@ def back(path: str):
 
 
 def render(request: Request, name: str, user=None, **ctx):
+    acc = user["acc"] if user else rbac.Access([])
     return templates.TemplateResponse(request, name, {
-        "user": user, "flashes": request.session.pop("flash", []),
-        "waiting": jobs.waiting_count() if user else 0, "path": request.url.path,
+        "user": user, "flashes": request.session.pop("flash", []), "can": acc.can, "has": acc.has,
+        "waiting": jobs.waiting_count(acc.devices("device.view")) if user else 0, "path": request.url.path,
         "version": updater.VERSION, "update_available": updater.update_available(), **ctx})
 
 
@@ -105,7 +142,8 @@ def device_view(row, active: dict, last_status: dict) -> dict:
     return d
 
 
-def devices_view(where: str = "", *args) -> list[dict]:
+def devices_view(acc: rbac.Access, where: str = "", *args) -> list[dict]:
+    """Devices the user may see, with state and facts."""
     active = {}
     prio = {"waiting_input": 3, "running": 2, "queued": 1}
     for r in db.q(f"SELECT device_id, status FROM actions WHERE status IN {jobs.ACTIVE_SQL}"):
@@ -114,7 +152,8 @@ def devices_view(where: str = "", *args) -> list[dict]:
     last = {r["device_id"]: r["status"] for r in db.q(
         "SELECT device_id, status FROM actions WHERE id IN "
         f"(SELECT MAX(id) FROM actions WHERE status NOT IN {jobs.ACTIVE_SQL} GROUP BY device_id)")}
-    return [device_view(r, active, last) for r in db.q(f"SELECT * FROM devices {where} ORDER BY name", *args)]
+    return [device_view(r, active, last) for r in db.q(f"SELECT * FROM devices {where} ORDER BY name", *args)
+            if acc.can("device.view", r["id"])]
 
 
 # ---------- auth ----------
@@ -128,13 +167,48 @@ async def login_page(request: Request):
 
 @app.post("/login")
 async def login(request: Request, username: str = Form(...), password: str = Form(...)):
-    u = db.q1("SELECT * FROM users WHERE username=?", username.strip())
-    if not u or not crypto.verify_pw(password, u["pw_hash"]):
-        flash(request, "Benutzername oder Passwort falsch.", "error")
+    username = username.strip()
+    u = db.q1("SELECT * FROM users WHERE username=? AND source='local'", username)
+    if u:  # local accounts always win over a directory account with the same name
+        uid = u["id"] if not u["disabled"] and crypto.verify_pw(password, u["pw_hash"]) else None
+    else:
+        uid = await ldap_login(username, password)
+    if not uid:
+        flash(request, "Benutzername oder Passwort falsch – oder kein Zugriff freigegeben.", "error")
         return back("/login")
+    db.x("UPDATE users SET last_login=? WHERE id=?", time.time(), uid)
     request.session.clear()
-    request.session["uid"] = u["id"]
+    request.session["uid"] = uid
     return back("/")
+
+
+async def ldap_login(username: str, password: str) -> int | None:
+    """Directory login. Allowed if the user is in a group mapped to a role or was released directly with roles."""
+    cfg = ldap_auth.load()
+    if not cfg["enabled"] or not username or not password:
+        return None
+    try:
+        info = await asyncio.to_thread(ldap_auth.authenticate, cfg, username, password)
+    except ldap_auth.LDAPError as e:
+        print(f"LDAP-Login „{username}“ abgelehnt: {e}", flush=True)
+        return None
+    name = info["username"]
+    if db.q1("SELECT 1 FROM users WHERE source='local' AND lower(username)=lower(?)", name):
+        print(f"LDAP-Login „{name}“ abgelehnt: gleichnamiger lokaler Benutzer existiert.", flush=True)
+        return None
+    row = db.q1("SELECT * FROM users WHERE source='ldap' AND lower(username)=lower(?)", name)
+    roles = ldap_auth.mapped_roles(info["groups"])
+    direct = row and db.q1("SELECT 1 FROM user_roles WHERE user_id=?", row["id"])
+    if (row and row["disabled"]) or not (roles or direct):
+        print(f"LDAP-Login „{name}“ abgelehnt: gesperrt oder in keiner freigegebenen Gruppe.", flush=True)
+        return None
+    if row:
+        db.x("UPDATE users SET username=?, display_name=?, ldap_dn=?, ldap_role_ids=? WHERE id=?",
+             name, info["display_name"], info["dn"], json.dumps(sorted(roles)), row["id"])
+        return row["id"]
+    return db.x("INSERT INTO users(username, pw_hash, created, source, display_name, ldap_dn, ldap_role_ids) "
+                "VALUES (?, '', ?, 'ldap', ?, ?, ?)", name, time.time(), info["display_name"], info["dn"],
+                json.dumps(sorted(roles)))
 
 
 @app.post("/logout")
@@ -147,7 +221,8 @@ async def logout(request: Request):
 
 @app.get("/")
 async def dashboard(request: Request, user=Depends(current_user)):
-    devices = devices_view()
+    acc = user["acc"]
+    devices = devices_view(acc)
     stats = {
         "devices": len(devices),
         "reachable": sum(1 for d in devices if d["state"][1] == "success"),
@@ -157,9 +232,10 @@ async def dashboard(request: Request, user=Depends(current_user)):
     }
     attention = [d for d in devices if d["state"][1] in ("waiting", "failed")
                  or d["facts"].get("updates") or d["facts"].get("reboot_required")]
-    recent = db.q("SELECT * FROM actions ORDER BY id DESC LIMIT 8")
+    cond, args = acc.sql_filter("device.view")
+    recent = db.q(f"SELECT * FROM actions WHERE {cond} ORDER BY id DESC LIMIT 8", *args)
     return render(request, "dashboard.html", user, stats=stats, attention=attention, recent=recent,
-                  targets=TARGETS, counts=target_counts(devices))
+                  **mass_ctx(devices))
 
 
 # ---------- devices ----------
@@ -181,12 +257,12 @@ def _device_fields(name, host, port, username, root_username, use_sudo, password
 
 @app.get("/devices")
 async def devices_page(request: Request, user=Depends(current_user)):
-    devices = devices_view()
-    return render(request, "devices.html", user, devices=devices, targets=TARGETS, counts=target_counts(devices))
+    devices = devices_view(user["acc"])
+    return render(request, "devices.html", user, devices=devices, **mass_ctx(devices))
 
 
 @app.post("/devices")
-async def device_create(request: Request, user=Depends(current_user),
+async def device_create(request: Request, user=Depends(require("device.create")),
                         name: str = Form(...), host: str = Form(...), port: int = Form(22),
                         username: str = Form(""), password: str = Form(""), use_sudo: bool = Form(False),
                         root_username: str = Form("root"), root_password: str = Form("")):
@@ -206,13 +282,16 @@ async def device_create(request: Request, user=Depends(current_user),
 
 @app.get("/devices/{did}")
 async def device_page(request: Request, did: int, user=Depends(current_user)):
-    devs = devices_view("WHERE id=?", did)
+    devs = devices_view(user["acc"], "WHERE id=?", did)
     if not devs:
         return back("/devices")
+    groups = db.q("SELECT g.name FROM device_groups g JOIN device_group_members m ON m.group_id=g.id "
+                  "WHERE m.device_id=? ORDER BY g.name", did)
     actions = db.q("SELECT * FROM actions WHERE device_id=? ORDER BY id DESC LIMIT 50", did)
     packages = db.q("SELECT name, version, arch, size_kb, summary FROM device_packages WHERE device_id=? ORDER BY name", did)
     upgradable = {u["name"]: u["to"] for u in devs[0]["facts"].get("upgradable") or []}
-    return render(request, "device.html", user, d=devs[0], actions=actions, packages=packages, upgradable=upgradable)
+    return render(request, "device.html", user, d=devs[0], actions=actions, packages=packages, upgradable=upgradable,
+                  groups=[g[0] for g in groups])
 
 
 @app.post("/devices/{did}")
@@ -220,6 +299,7 @@ async def device_update(request: Request, did: int, user=Depends(current_user),
                         name: str = Form(...), host: str = Form(...), port: int = Form(22),
                         username: str = Form(""), password: str = Form(""), use_sudo: bool = Form(False),
                         root_username: str = Form("root"), root_password: str = Form("")):
+    check(user, "device.edit", did)
     old = db.q1("SELECT password_enc, root_password_enc FROM devices WHERE id=?", did)
     try:
         fields = _device_fields(name, host, port, username, root_username, use_sudo, password, root_password, old)
@@ -240,6 +320,7 @@ async def device_update(request: Request, did: int, user=Depends(current_user),
 
 @app.post("/devices/{did}/delete")
 async def device_delete(request: Request, did: int, user=Depends(current_user)):
+    check(user, "device.edit", did)
     db.x("DELETE FROM devices WHERE id=?", did)
     flash(request, "Gerät gelöscht. Das Aktionslog bleibt erhalten.")
     return back("/devices")
@@ -247,6 +328,7 @@ async def device_delete(request: Request, did: int, user=Depends(current_user)):
 
 @app.post("/devices/{did}/reset-hostkey")
 async def device_reset_hostkey(request: Request, did: int, user=Depends(current_user)):
+    check(user, "device.edit", did)
     db.x("UPDATE devices SET host_key=NULL WHERE id=?", did)
     flash(request, "Host-Key zurückgesetzt. Der nächste Kontakt speichert den neuen Key.")
     return back(f"/devices/{did}")
@@ -264,21 +346,43 @@ TARGETS = {
 }
 
 
-def target_counts(devices: list[dict]) -> dict:
-    return {key: sum(1 for d in devices if pred(d)) for key, (_, pred) in TARGETS.items()}
+def all_targets() -> dict:
+    """TARGETS plus one target per device group ("group:<id>")."""
+    targets, members = dict(TARGETS), {}
+    for r in db.q("SELECT group_id, device_id FROM device_group_members"):
+        members.setdefault(r[0], set()).add(r[1])
+    for g in db.q("SELECT id, name FROM device_groups ORDER BY name"):
+        ids = members.get(g["id"], set())
+        targets[f"group:{g['id']}"] = (f"Gruppe „{g['name']}“", lambda d, ids=ids: d["id"] in ids)
+    return targets
+
+
+def mass_ctx(devices: list[dict]) -> dict:
+    """Targets and device counts for the mass action dialog, over the devices the user can see."""
+    targets = all_targets()
+    counts = {key: sum(1 for d in devices if pred(d)) for key, (_, pred) in targets.items()}
+    targets = {k: v for k, v in targets.items() if not k.startswith("group:") or counts[k]}
+    return {"targets": targets, "counts": counts}
 
 
 @app.post("/actions")
 async def action_start(request: Request, user=Depends(current_user), device_ids: list[int] = Form([]),
                        target: str = Form(""), kind: str = Form(...), command: str = Form("")):
     ref = urlparse(request.headers.get("referer", "")).path or "/devices"
-    if target in TARGETS:
-        device_ids = [d["id"] for d in devices_view() if TARGETS[target][1](d)]
     if kind not in jobs.COMMANDS or (kind == "custom" and not command.strip()):
         flash(request, "Bitte eine Aktion wählen (bei „Eigener Befehl“ mit Befehl).", "error")
         return back(ref)
+    acc, perm = user["acc"], f"action.{kind}"
+    targets = all_targets()
+    if target in targets:
+        device_ids = [d["id"] for d in devices_view(acc) if targets[target][1](d)]
     existing = {r[0] for r in db.q("SELECT id FROM devices")}
     device_ids = [d for d in dict.fromkeys(device_ids) if d in existing]
+    denied = sum(1 for d in device_ids if not acc.can(perm, d))
+    device_ids = [d for d in device_ids if acc.can(perm, d)]
+    if denied and not device_ids:
+        flash(request, f"Keine Berechtigung für „{jobs.KIND_LABELS[kind]}“ auf diesen Geräten.", "error")
+        return back(ref)
     skipped = 0
     if len(device_ids) > 1:  # mass action: don't stack a second action onto busy devices
         busy = jobs.active_device_ids()
@@ -293,13 +397,15 @@ async def action_start(request: Request, user=Depends(current_user), device_ids:
     for did in device_ids:
         jobs.start(did, kind, command.strip(), user["username"], batch)
     flash(request, f"{jobs.KIND_LABELS[kind]} auf {len(device_ids)} Geräten gestartet"
-          + (f", {skipped} beschäftigte Geräte übersprungen." if skipped else "."))
+          + (f", {skipped} beschäftigte Geräte übersprungen" if skipped else "")
+          + (f", {denied} ohne Berechtigung übersprungen" if denied else "") + ".")
     return back(f"/actions?batch={batch}")
 
 
 @app.post("/actions/batch/{batch}/cancel")
 async def batch_cancel(request: Request, batch: str, user=Depends(current_user)):
-    ids = [r[0] for r in db.q(f"SELECT id FROM actions WHERE batch_id=? AND status IN {jobs.ACTIVE_SQL}", batch)]
+    ids = [r[0] for r in db.q(f"SELECT id, device_id FROM actions WHERE batch_id=? AND status IN {jobs.ACTIVE_SQL}", batch)
+           if user["acc"].can("action.cancel", r[1])]
     n = sum(jobs.cancel(aid, user["username"]) for aid in ids)
     flash(request, f"{n} Aktion(en) abgebrochen.")
     return back(f"/actions?batch={batch}")
@@ -308,7 +414,8 @@ async def batch_cancel(request: Request, batch: str, user=Depends(current_user))
 @app.get("/actions")
 async def actions_page(request: Request, user=Depends(current_user), device: int | None = None, status: str = "",
                        batch: str = ""):
-    sql, args = "SELECT * FROM actions WHERE 1=1", []
+    cond, args = user["acc"].sql_filter("device.view")
+    sql = f"SELECT * FROM actions WHERE {cond}"
     if batch:
         sql += " AND batch_id=?"
         args.append(batch)
@@ -319,7 +426,7 @@ async def actions_page(request: Request, user=Depends(current_user), device: int
         sql += " AND status=?"
         args.append(status)
     actions = db.q(sql + " ORDER BY id DESC LIMIT 300", *args)
-    devices = db.q("SELECT id, name FROM devices ORDER BY name")
+    devices = [d for d in db.q("SELECT id, name FROM devices ORDER BY name") if user["acc"].can("device.view", d["id"])]
     batch_state = {r["id"]: r["status"] for r in actions} if batch else None
     return render(request, "actions.html", user, actions=actions, devices=devices, f_device=device, f_status=status,
                   batch=batch, batch_state=batch_state)
@@ -328,18 +435,23 @@ async def actions_page(request: Request, user=Depends(current_user), device: int
 @app.get("/actions/{aid}")
 async def action_page(request: Request, aid: int, user=Depends(current_user)):
     a = db.q1("SELECT * FROM actions WHERE id=?", aid)
-    if not a:
+    if not a or not user["acc"].can("device.view", a["device_id"]):
         return back("/actions")
     return render(request, "action.html", user, a=a)
 
 
 @app.post("/actions/{aid}/input")
 async def action_input(aid: int, user=Depends(current_user), text: str = Form("")):
+    a = db.q1("SELECT device_id FROM actions WHERE id=?", aid)
+    if not a or not user["acc"].can("action.answer", a["device_id"]):
+        return Response(status_code=403)
     return Response(status_code=204 if jobs.send_input(aid, text, user["username"]) else 409)
 
 
 @app.post("/actions/{aid}/cancel")
 async def action_cancel(request: Request, aid: int, user=Depends(current_user)):
+    a = db.q1("SELECT device_id FROM actions WHERE id=?", aid)
+    check(user, "action.cancel", a and a["device_id"])
     if not jobs.cancel(aid, user["username"]):
         flash(request, "Aktion läuft nicht mehr.", "error")
     return back(f"/actions/{aid}")
@@ -347,56 +459,316 @@ async def action_cancel(request: Request, aid: int, user=Depends(current_user)):
 
 # ---------- users ----------
 
+@contextmanager
+def admin_guard():
+    """Run user changes in a transaction and roll back if no enabled local Administrator would remain."""
+    db.conn.execute("BEGIN")
+    try:
+        yield
+        if not rbac.has_local_admin():
+            raise ValueError("Mindestens ein aktiver lokaler Benutzer muss Administrator bleiben.")
+        db.conn.execute("COMMIT")
+    except BaseException:
+        db.conn.execute("ROLLBACK")
+        raise
+
+
+def _set_user_roles(uid: int, role_ids: list[int]):
+    valid = {r[0] for r in db.q("SELECT id FROM roles")}
+    db.x("DELETE FROM user_roles WHERE user_id=?", uid)
+    for rid in set(role_ids) & valid:
+        db.x("INSERT INTO user_roles(user_id, role_id) VALUES (?,?)", uid, rid)
+
+
 @app.get("/users")
-async def users_page(request: Request, user=Depends(current_user)):
-    return render(request, "users.html", user, users=db.q("SELECT id, username, created FROM users ORDER BY username"))
+async def users_page(request: Request, user=Depends(require("users.manage"))):
+    roles = db.q("SELECT id, name, builtin FROM roles ORDER BY builtin DESC, name")
+    direct: dict[int, set] = {}
+    for r in db.q("SELECT user_id, role_id FROM user_roles"):
+        direct.setdefault(r[0], set()).add(r[1])
+    users = [{**dict(u), "roles": direct.get(u["id"], set()), "ldap_roles": set(json.loads(u["ldap_role_ids"] or "[]"))}
+             for u in db.q("SELECT * FROM users ORDER BY source, username")]
+    return render(request, "users.html", user, users=users, roles=roles, role_names={r["id"]: r["name"] for r in roles},
+                  ldap_enabled=ldap_auth.load()["enabled"])
 
 
 @app.post("/users")
-async def user_create(request: Request, user=Depends(current_user),
-                      username: str = Form(...), password: str = Form(...)):
+async def user_create(request: Request, user=Depends(require("users.manage")), source: str = Form("local"),
+                      username: str = Form(...), password: str = Form(""), role_ids: list[int] = Form([])):
     username = username.strip()
-    if not username or len(password) < 8:
+    if not username or (source == "local" and len(password) < 8):
         flash(request, "Benutzername angeben, Passwort mindestens 8 Zeichen.", "error")
-    elif db.q1("SELECT 1 FROM users WHERE username=?", username):
+    elif db.q1("SELECT 1 FROM users WHERE lower(username)=lower(?)", username):
         flash(request, "Benutzername existiert bereits.", "error")
+    elif source == "ldap" and not role_ids:
+        flash(request, "LDAP-Benutzer brauchen mindestens eine Rolle, sonst ist die Freigabe wirkungslos.", "error")
     else:
-        db.x("INSERT INTO users(username, pw_hash, created) VALUES (?,?,?)", username, crypto.hash_pw(password), time.time())
-        flash(request, f"Benutzer „{username}“ angelegt.")
+        uid = db.x("INSERT INTO users(username, pw_hash, created, source) VALUES (?,?,?,?)", username,
+                   crypto.hash_pw(password) if source == "local" else "", time.time(),
+                   "ldap" if source == "ldap" else "local")
+        _set_user_roles(uid, role_ids)
+        flash(request, f"Benutzer „{username}“ angelegt." if source == "local"
+              else f"LDAP-Benutzer „{username}“ freigegeben – Anmeldung mit dem Verzeichnis-Passwort.")
     return back("/users")
 
 
-@app.post("/users/{uid}/password")
-async def user_password(request: Request, uid: int, user=Depends(current_user), password: str = Form(...)):
-    if len(password) < 8:
-        flash(request, "Passwort mindestens 8 Zeichen.", "error")
-    else:
-        db.x("UPDATE users SET pw_hash=? WHERE id=?", crypto.hash_pw(password), uid)
-        flash(request, "Passwort geändert.")
+@app.post("/users/{uid}")
+async def user_update(request: Request, uid: int, user=Depends(require("users.manage")),
+                      role_ids: list[int] = Form([]), disabled: bool = Form(False), password: str = Form("")):
+    u = db.q1("SELECT * FROM users WHERE id=?", uid)
+    if not u:
+        return back("/users")
+    if uid == user["id"] and disabled:
+        flash(request, "Du kannst dich nicht selbst sperren.", "error")
+        return back("/users")
+    if password and (u["source"] != "local" or len(password) < 8):
+        flash(request, "Passwort mindestens 8 Zeichen (nur für lokale Benutzer).", "error")
+        return back("/users")
+    try:
+        with admin_guard():
+            _set_user_roles(uid, role_ids)
+            db.x("UPDATE users SET disabled=? WHERE id=?", int(disabled), uid)
+            if password:
+                db.x("UPDATE users SET pw_hash=? WHERE id=?", crypto.hash_pw(password), uid)
+    except ValueError as e:
+        flash(request, str(e), "error")
+        return back("/users")
+    flash(request, f"Benutzer „{u['username']}“ gespeichert.")
     return back("/users")
 
 
 @app.post("/users/{uid}/delete")
-async def user_delete(request: Request, uid: int, user=Depends(current_user)):
+async def user_delete(request: Request, uid: int, user=Depends(require("users.manage"))):
     if uid == user["id"]:
         flash(request, "Du kannst dich nicht selbst löschen.", "error")
-    else:
-        db.x("DELETE FROM users WHERE id=?", uid)
-        flash(request, "Benutzer gelöscht.")
+        return back("/users")
+    try:
+        with admin_guard():
+            db.x("DELETE FROM users WHERE id=?", uid)
+    except ValueError as e:
+        flash(request, str(e), "error")
+        return back("/users")
+    flash(request, "Benutzer gelöscht.")
     return back("/users")
+
+
+# ---------- roles ----------
+
+@app.get("/roles")
+async def roles_page(request: Request, user=Depends(require("users.manage"))):
+    groups = db.q("SELECT id, name FROM device_groups ORDER BY name")
+    role_groups: dict[int, set] = {}
+    for r in db.q("SELECT role_id, group_id FROM role_device_groups"):
+        role_groups.setdefault(r[0], set()).add(r[1])
+    ldap_map: dict[int, list] = {}
+    for r in db.q("SELECT role_id, group_dn FROM ldap_group_roles ORDER BY group_dn"):
+        ldap_map.setdefault(r[0], []).append(r[1])
+    users = {}
+    for r in db.q("SELECT role_id, COUNT(*) FROM user_roles GROUP BY role_id"):
+        users[r[0]] = r[1]
+    roles = [{**dict(r), "perms": list(rbac.PERMISSIONS) if r["builtin"] else json.loads(r["permissions"]),
+              "groups": role_groups.get(r["id"], set()), "ldap": ldap_map.get(r["id"], []), "users": users.get(r["id"], 0)}
+             for r in db.q("SELECT * FROM roles ORDER BY builtin DESC, name")]
+    return render(request, "roles.html", user, roles=roles, groups=groups,
+                  group_names={g["id"]: g["name"] for g in groups})
+
+
+def _save_role(rid, name, description, perms, scope, group_ids, ldap_groups):
+    name = name.strip()
+    if not name:
+        raise ValueError("Name fehlt.")
+    if db.q1("SELECT 1 FROM roles WHERE lower(name)=lower(?) AND id IS NOT ?", name, rid):
+        raise ValueError("Eine Rolle mit diesem Namen existiert bereits.")
+    perms = [p for p in rbac.PERMISSIONS if p in perms]
+    all_devices = int(scope != "groups")
+    if rid is None:
+        rid = db.x("INSERT INTO roles(name, description, permissions, all_devices) VALUES (?,?,?,?)",
+                   name, description.strip(), json.dumps(perms), all_devices)
+    else:
+        db.x("UPDATE roles SET name=?, description=?, permissions=?, all_devices=? WHERE id=? AND builtin=0",
+             name, description.strip(), json.dumps(perms), all_devices, rid)
+    db.x("DELETE FROM role_device_groups WHERE role_id=?", rid)
+    if not all_devices:
+        valid = {r[0] for r in db.q("SELECT id FROM device_groups")}
+        for gid in set(group_ids) & valid:
+            db.x("INSERT INTO role_device_groups(role_id, group_id) VALUES (?,?)", rid, gid)
+    db.x("DELETE FROM ldap_group_roles WHERE role_id=?", rid)
+    for dn in {line.strip() for line in ldap_groups.splitlines() if line.strip()}:
+        db.x("INSERT OR IGNORE INTO ldap_group_roles(group_dn, role_id) VALUES (?,?)", dn, rid)
+
+
+@app.post("/roles")
+async def role_create(request: Request, user=Depends(require("users.manage")), name: str = Form(...),
+                      description: str = Form(""), perms: list[str] = Form([]), scope: str = Form("all"),
+                      group_ids: list[int] = Form([]), ldap_groups: str = Form("")):
+    try:
+        _save_role(None, name, description, perms, scope, group_ids, ldap_groups)
+        flash(request, f"Rolle „{name.strip()}“ angelegt.")
+    except ValueError as e:
+        flash(request, str(e), "error")
+    return back("/roles")
+
+
+@app.post("/roles/{rid}")
+async def role_update(request: Request, rid: int, user=Depends(require("users.manage")), name: str = Form(...),
+                      description: str = Form(""), perms: list[str] = Form([]), scope: str = Form("all"),
+                      group_ids: list[int] = Form([]), ldap_groups: str = Form("")):
+    r = db.q1("SELECT builtin FROM roles WHERE id=?", rid)
+    if not r:
+        return back("/roles")
+    try:
+        if r["builtin"]:  # Administrator: only the LDAP mapping is editable
+            db.x("DELETE FROM ldap_group_roles WHERE role_id=?", rid)
+            for dn in {line.strip() for line in ldap_groups.splitlines() if line.strip()}:
+                db.x("INSERT OR IGNORE INTO ldap_group_roles(group_dn, role_id) VALUES (?,?)", dn, rid)
+        else:
+            _save_role(rid, name, description, perms, scope, group_ids, ldap_groups)
+        flash(request, "Rolle gespeichert.")
+    except ValueError as e:
+        flash(request, str(e), "error")
+    return back("/roles")
+
+
+@app.post("/roles/{rid}/delete")
+async def role_delete(request: Request, rid: int, user=Depends(require("users.manage"))):
+    db.x("DELETE FROM roles WHERE id=? AND builtin=0", rid)
+    flash(request, "Rolle gelöscht.")
+    return back("/roles")
+
+
+# ---------- device groups ----------
+
+@app.get("/groups")
+async def groups_page(request: Request, user=Depends(require("groups.manage"))):
+    devices = db.q("SELECT id, name, host FROM devices ORDER BY name")
+    members: dict[int, set] = {}
+    for r in db.q("SELECT group_id, device_id FROM device_group_members"):
+        members.setdefault(r[0], set()).add(r[1])
+    groups = [{**dict(g), "members": members.get(g["id"], set())}
+              for g in db.q("SELECT * FROM device_groups ORDER BY name")]
+    return render(request, "groups.html", user, groups=groups, devices=devices,
+                  device_names={d["id"]: d["name"] for d in devices})
+
+
+def _save_group(gid, name, description, device_ids):
+    name = name.strip()
+    if not name:
+        raise ValueError("Name fehlt.")
+    if db.q1("SELECT 1 FROM device_groups WHERE lower(name)=lower(?) AND id IS NOT ?", name, gid):
+        raise ValueError("Eine Gruppe mit diesem Namen existiert bereits.")
+    if gid is None:
+        gid = db.x("INSERT INTO device_groups(name, description) VALUES (?,?)", name, description.strip())
+    else:
+        db.x("UPDATE device_groups SET name=?, description=? WHERE id=?", name, description.strip(), gid)
+    db.x("DELETE FROM device_group_members WHERE group_id=?", gid)
+    valid = {r[0] for r in db.q("SELECT id FROM devices")}
+    for did in set(device_ids) & valid:
+        db.x("INSERT INTO device_group_members(group_id, device_id) VALUES (?,?)", gid, did)
+
+
+@app.post("/groups")
+async def group_create(request: Request, user=Depends(require("groups.manage")), name: str = Form(...),
+                       description: str = Form(""), device_ids: list[int] = Form([])):
+    try:
+        _save_group(None, name, description, device_ids)
+        flash(request, f"Gruppe „{name.strip()}“ angelegt.")
+    except ValueError as e:
+        flash(request, str(e), "error")
+    return back("/groups")
+
+
+@app.post("/groups/{gid}")
+async def group_update(request: Request, gid: int, user=Depends(require("groups.manage")), name: str = Form(...),
+                       description: str = Form(""), device_ids: list[int] = Form([])):
+    try:
+        _save_group(gid, name, description, device_ids)
+        flash(request, "Gruppe gespeichert.")
+    except ValueError as e:
+        flash(request, str(e), "error")
+    return back("/groups")
+
+
+@app.post("/groups/{gid}/delete")
+async def group_delete(request: Request, gid: int, user=Depends(require("groups.manage"))):
+    db.x("DELETE FROM device_groups WHERE id=?", gid)
+    flash(request, "Gruppe gelöscht. Rollen mit dieser Gruppe verlieren den Zugriff auf deren Geräte.")
+    return back("/groups")
+
+
+# ---------- LDAP ----------
+
+def _ldap_page(request, user, result=None):
+    cfg = ldap_auth.load()
+    mappings = db.q("SELECT m.group_dn, r.name FROM ldap_group_roles m JOIN roles r ON r.id=m.role_id ORDER BY r.name")
+    return render(request, "ldap.html", user, cfg=cfg, has_bind_pw=bool(cfg["bind_pw_enc"]), mappings=mappings,
+                  result=result)
+
+
+@app.get("/ldap")
+async def ldap_page(request: Request, user=Depends(require("ldap.manage"))):
+    return _ldap_page(request, user)
+
+
+@app.post("/ldap")
+async def ldap_save(request: Request, user=Depends(require("ldap.manage")), enabled: bool = Form(False),
+                    url: str = Form(""), start_tls: bool = Form(False), verify_cert: bool = Form(False),
+                    bind_dn: str = Form(""), bind_password: str = Form(""), base_dn: str = Form(""),
+                    user_filter: str = Form(""), login_attr: str = Form("sAMAccountName"), nested: bool = Form(False),
+                    timeout: int = Form(10)):
+    cfg = ldap_auth.load()
+    cfg.update(enabled=enabled, url=url.strip(), start_tls=start_tls, verify_cert=verify_cert, bind_dn=bind_dn.strip(),
+               base_dn=base_dn.strip(), user_filter=user_filter.strip() or ldap_auth.DEFAULTS["user_filter"],
+               login_attr=login_attr.strip() or "sAMAccountName", nested=nested, timeout=max(1, min(timeout, 60)))
+    if bind_password:
+        cfg["bind_pw_enc"] = crypto.encrypt(bind_password)
+    if not cfg["bind_dn"]:
+        cfg["bind_pw_enc"] = ""
+    urls = cfg["url"].split()
+    if enabled and not (urls and all(u.startswith(("ldap://", "ldaps://")) for u in urls) and cfg["base_dn"]):
+        flash(request, "Server-URL (ldap:// oder ldaps://) und Base-DN sind Pflicht.", "error")
+        return back("/ldap")
+    if "{username}" not in cfg["user_filter"]:
+        flash(request, "Der Benutzerfilter muss {username} enthalten.", "error")
+        return back("/ldap")
+    ldap_auth.save(cfg)
+    flash(request, "LDAP-Einstellungen gespeichert." + ("" if enabled else " LDAP-Login ist deaktiviert."))
+    return back("/ldap")
+
+
+@app.post("/ldap/test")
+async def ldap_test(request: Request, user=Depends(require("ldap.manage")), test_user: str = Form(""),
+                    test_password: str = Form("")):
+    cfg = ldap_auth.load()
+    result = {"ok": True, "lines": []}
+    try:
+        result["lines"].append(await asyncio.to_thread(ldap_auth.test_connection, cfg))
+        if test_user.strip():
+            info = await asyncio.to_thread(ldap_auth.authenticate, cfg, test_user.strip(), test_password)
+            roles = ldap_auth.mapped_roles(info["groups"])
+            names = [r["name"] for r in db.q("SELECT id, name FROM roles ORDER BY name") if r["id"] in roles]
+            result.update(info=info, roles=names)
+            result["lines"].append(f"Anmeldung als {info['username']} erfolgreich.")
+            if not names:
+                result["ok"] = False
+                result["lines"].append("Keine der Gruppen ist einer Rolle zugeordnet – Login würde abgelehnt "
+                                       "(außer der Benutzer ist direkt freigegeben).")
+    except ldap_auth.LDAPError as e:
+        result["ok"] = False
+        result["lines"].append(str(e))
+    return _ldap_page(request, user, result)
 
 
 # ---------- system / self-update ----------
 
 @app.get("/system")
-async def system_page(request: Request, user=Depends(current_user), updating: int = 0):
+async def system_page(request: Request, user=Depends(require("system.update")), updating: int = 0):
     return render(request, "system.html", user, latest=updater.latest, repo=updater.REPO,
                   docker=updater.docker_available(), has_token=bool(updater.TOKEN),
                   last_log=await updater.last_log(), updating=updating, busy=len(jobs.running))
 
 
 @app.post("/system/check")
-async def system_check(request: Request, user=Depends(current_user)):
+async def system_check(request: Request, user=Depends(require("system.update"))):
     await updater.check()
     flash(request, updater.latest.get("error") or "Nach Updates gesucht.",
           "error" if updater.latest.get("error") else "success")
@@ -404,7 +776,7 @@ async def system_check(request: Request, user=Depends(current_user)):
 
 
 @app.post("/system/update")
-async def system_update(request: Request, user=Depends(current_user)):
+async def system_update(request: Request, user=Depends(require("system.update"))):
     if jobs.running:
         flash(request, f"{len(jobs.running)} Aktion(en) laufen noch – Update erst danach möglich.", "error")
         return back("/system")
@@ -427,13 +799,14 @@ async def api_version(user=Depends(current_user)):
 @app.websocket("/ws")
 async def ws(websocket: WebSocket, action: int = 0):
     origin = websocket.headers.get("origin")
-    uid = websocket.session.get("uid")
-    if (origin and urlparse(origin).netloc != websocket.headers.get("host")) \
-            or not uid or not db.q1("SELECT 1 FROM users WHERE id=?", uid):
+    user = load_user(websocket.session.get("uid"))
+    a = action and db.q1("SELECT device_id FROM actions WHERE id=?", action)
+    if (origin and urlparse(origin).netloc != websocket.headers.get("host")) or not user \
+            or (action and not (a and user["acc"].can("device.view", a["device_id"]))):
         await websocket.close(code=4401)
         return
     await websocket.accept()
-    client = jobs.Client(action)
+    client = jobs.Client(action, user["acc"].devices("device.view"))
     jobs.clients.add(client)  # register before reading the backlog so nothing is missed
     try:
         last = 0

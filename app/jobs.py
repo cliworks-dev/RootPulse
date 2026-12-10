@@ -37,15 +37,22 @@ clients: set["Client"] = set()
 
 
 class Client:
-    def __init__(self, action_id: int):
+    def __init__(self, action_id: int, visible: set | None):
         self.action_id = action_id
+        self.visible = visible  # device ids this user may see, None = all
         self.queue: asyncio.Queue = asyncio.Queue()
 
+    def sees(self, device_id) -> bool:
+        return self.visible is None or device_id in self.visible
 
-def broadcast(ev: dict):
+
+def broadcast(ev: dict, waiting_devices: list | None = None):
     for c in clients:
-        if ev["t"] == "status" or ev.get("action_id") == c.action_id:
-            c.queue.put_nowait(ev)
+        if ev["t"] == "log":
+            if ev["action_id"] == c.action_id:
+                c.queue.put_nowait(ev)
+        elif c.sees(ev["device_id"]):  # status events: only for devices the user may see
+            c.queue.put_nowait({**ev, "waiting": sum(1 for d in waiting_devices or [] if c.sees(d))})
 
 
 def log_event(row) -> dict:
@@ -61,8 +68,9 @@ def log(action_id: int, stream: str, data: str, user: str | None = None):
                "stream": stream, "data": data, "user": user})
 
 
-def waiting_count() -> int:
-    return db.q1("SELECT COUNT(*) FROM actions WHERE status='waiting_input'")[0]
+def waiting_count(visible: set | None = None) -> int:
+    return sum(1 for r in db.q("SELECT device_id FROM actions WHERE status='waiting_input'")
+               if visible is None or r[0] in visible)
 
 
 def set_status(action_id: int, status: str, exit_code: int | None = None):
@@ -72,8 +80,8 @@ def set_status(action_id: int, status: str, exit_code: int | None = None):
     a = db.q1("SELECT device_id, device_name, kind, batch_id FROM actions WHERE id=?", action_id)
     broadcast({"t": "status", "action_id": action_id, "status": status, "device_id": a["device_id"],
                "batch": a["batch_id"],
-               "device_name": a["device_name"], "kind": KIND_LABELS.get(a["kind"], a["kind"]),
-               "waiting": waiting_count()})
+               "device_name": a["device_name"], "kind": KIND_LABELS.get(a["kind"], a["kind"])},
+              [r[0] for r in db.q("SELECT device_id FROM actions WHERE status='waiting_input'")])
 
 
 def start(device_id: int, kind: str, command: str | None, username: str, batch: str | None = None) -> int:

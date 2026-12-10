@@ -26,6 +26,8 @@
   "cpu": '<rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/>',
   "chevron": '<path d="m9 18 6-6-6-6"/>',
   "message": '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
+  "layers": '<path d="m12 2 10 5-10 5L2 7Z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/>',
+  "lock": '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
   "pause": '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
 } %}
 
@@ -98,14 +100,14 @@
 </form>
 {%- endmacro %}
 
-{% macro mass_action_form(targets, counts, preset_target="all", preset_kind="inventory") -%}
+{% macro mass_action_form(targets, counts, preset_target="all") -%}
 <form method="post" action="/actions" class="space-y-5" data-confirm="Die Massenaktion wird auf allen passenden Geräten gestartet.">
   <div>
     <div class="label">Aktion</div>
     <div class="mt-2 grid gap-2 sm:grid-cols-2">
-      {% for kind, ic in [("inventory", "refresh"), ("update", "download"), ("upgrade", "upgrade"), ("reboot", "power"), ("custom", "terminal")] %}
+      {% for kind, ic in [("inventory", "refresh"), ("update", "download"), ("upgrade", "upgrade"), ("reboot", "power"), ("custom", "terminal")] if has("action." ~ kind) %}
       <label class="choice">
-        <input type="radio" name="kind" value="{{ kind }}" class="sr-only" {{ "checked" if kind == preset_kind }}>
+        <input type="radio" name="kind" value="{{ kind }}" class="sr-only" {{ "checked" if loop.first }}>
         <span class="choice-icon">{{ icon(ic) }}</span><span class="text-sm font-medium">{{ KINDS[kind] }}</span>
       </label>
       {% endfor %}
@@ -132,6 +134,21 @@
     <button class="btn btn-primary">{{ icon("send", "size-3.5") }} Massenaktion starten</button>
   </div>
 </form>
+{%- endmacro %}
+
+{% macro admin_tabs(active) -%}
+<nav class="mt-6 flex gap-1 border-b border-zinc-200 dark:border-white/10">
+  {% for href, label, perm in [("/users", "Benutzer", "users.manage"), ("/roles", "Rollen", "users.manage"), ("/ldap", "LDAP", "ldap.manage")] if has(perm) %}
+  <a href="{{ href }}" class="-mb-px border-b-2 px-4 py-2.5 text-sm font-medium transition {{ 'border-indigo-500 text-indigo-600 dark:text-indigo-300' if href == active else 'border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100' }}">{{ label }}</a>
+  {% endfor %}
+</nav>
+{%- endmacro %}
+
+{% macro check_row(name, value, label, checked=False, hint="") -%}
+<label class="flex cursor-pointer items-start gap-3 rounded-lg px-2 py-1.5 hover:bg-zinc-500/5">
+  <input type="checkbox" name="{{ name }}" value="{{ value }}" class="check mt-0.5" {{ "checked" if checked }}>
+  <span class="text-sm">{{ label }}{% if hint %} <span class="text-xs text-zinc-500">{{ hint }}</span>{% endif %}</span>
+</label>
 {%- endmacro %}
 
 {% macro modal(id, title) -%}

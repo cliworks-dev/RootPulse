@@ -9,6 +9,7 @@ RootPulse is a Linux MDM for Debian/Ubuntu hosts, managed over SSH. It is a sing
 ```bash
 # Tests: plain asserts, runnable without pytest
 python tests/test_ssh_parse.py
+python tests/test_access.py    # roles/permissions + LDAP against ldap3's MOCK_SYNC server
 pytest tests/test_ssh_parse.py::test_split_marker      # single test, if pytest is installed
 
 # Run locally (ROOTPULSE_SECRET is required at import time, min. 16 chars)
@@ -58,6 +59,10 @@ The markers are split by `""` so the echoed input never matches the real output.
 - On connect the WS handler registers the client before reading the backlog, then drops queued events with `id <= last` to avoid gaps or duplicates.
 
 **Mass actions.** `POST /actions` takes either `device_ids` or a `target` key from `main.TARGETS`, a predicate on `devices_view()` entries. With more than one device it skips devices that already have an active action and gives all actions a shared `actions.batch_id`; the progress view is `/actions?batch=<id>`, and JS keeps `RP.batch` (action_id → status) in sync from WS status events. Actions start as `queued`; `jobs._run` holds the `_slots` semaphore (`ROOTPULSE_PARALLEL`) only around the SSH session. Use `jobs.ACTIVE` / `jobs.ACTIVE_SQL` for "still running" checks, because `queued` counts as active.
+
+**Permissions (`app/rbac.py`).** Roles hold a JSON list of permission keys from `rbac.PERMISSIONS` plus a scope: all devices or the devices in their `role_device_groups`. Device-scoped permissions follow the scope; global ones (management) ignore it, and any device permission implies `device.view` on those devices. The built-in Administrator role (`builtin=1`) always has every permission. `main.current_user` returns a dict with `acc` (`rbac.Access`); guard routes with `Depends(require(perm))` or `check(user, perm, device_id)`, filter lists with `devices_view(acc)` / `acc.sql_filter()`. Templates get `has(perm)` / `can(perm, device_id)`; macros in `_ui.html` need `import ... with context` to see them. WS clients carry their visible device set, so status events and the waiting count are filtered per user. `admin_guard()` rolls back user changes that would leave no enabled local Administrator.
+
+**LDAP (`app/ldap_auth.py`).** Optional, configured in the UI and stored as JSON in `settings` (bind password Fernet-encrypted). ldap3 is blocking, so `main.ldap_login` calls it via `asyncio.to_thread`; these functions must not touch the DB. Login is allowed if a directory group maps to a role (`ldap_group_roles`, DN compared case-insensitively) or the LDAP user was released with direct roles. Group roles are cached in `users.ldap_role_ids` at login. Local users win on a name clash; switching LDAP off ends LDAP sessions.
 
 **Inventory.** `app/inventory.py` holds a shell script that prints `==section==` headers plus a parser. The parsed facts are stored as JSON in `devices.facts_json`. That includes the upgradable packages from `apt-get -s dist-upgrade`, held packages, and the reboot reasons: the reboot-required flag and its `.pkgs` file, running vs. newest kernel in `/boot`, and `needrestart -b`. The full `dpkg-query` package list is popped from the facts and stored in the `device_packages` table inside one explicit transaction, because the connection is in autocommit mode. A successful `upgrade` automatically queues an `inventory` action.
 
