@@ -1,0 +1,10 @@
+# Development (picked up automatically when present next to docker-compose.yml):
+# builds locally instead of pulling, plus a Debian test device (`--profile test`).
+services:
+  rootpulse:
+    build: .
+
+  # In RootPulse: Host "testdevice", Port 22, admin/admin, root/rootpw
+  testdevice:
+    profiles: [test]
+    build: testdevice

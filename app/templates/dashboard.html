@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon, pill, ts, action_row %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<div class="flex flex-wrap items-end justify-between gap-4">
+  <div>
+    <h1 class="page-title">Dashboard</h1>
+    <p class="page-sub">Überblick über alle verwalteten Geräte.</p>
+  </div>
+  <a href="/devices" class="btn btn-primary">{{ icon("server") }} Geräte verwalten</a>
+</div>
+
+<div class="mt-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+  {% set kpis = [
+    ("Geräte", stats.devices, "server", "from-indigo-500 to-violet-500", "/devices"),
+    ("Erreichbar (24 h)", stats.reachable ~ " / " ~ stats.devices, "pulse", "from-emerald-500 to-teal-500", "/devices"),
+    ("Ausstehende Updates", stats.updates, "package", "from-sky-500 to-cyan-500", "/devices"),
+    ("Sicherheits-Updates", stats.security, "shield", "from-rose-500 to-orange-500", "/devices"),
+    ("Neustart nötig", stats.reboot, "power", "from-amber-500 to-yellow-500", "/devices"),
+  ] %}
+  {% for label, value, ic, grad, href in kpis %}
+  <a href="{{ href }}" class="card group relative overflow-hidden p-5 transition hover:-translate-y-0.5 hover:shadow-lg">
+    <div class="absolute -right-6 -top-6 size-24 rounded-full bg-gradient-to-br {{ grad }} opacity-10 blur-xl transition group-hover:opacity-25"></div>
+    <span class="grid size-9 place-items-center rounded-xl bg-gradient-to-br {{ grad }} text-white shadow-md">{{ icon(ic) }}</span>
+    <div class="mt-4 text-3xl font-semibold tracking-tight tabular-nums">{{ value }}</div>
+    <div class="mt-1 text-sm text-zinc-500">{{ label }}</div>
+  </a>
+  {% endfor %}
+</div>
+
+<div class="mt-8 grid gap-6 xl:grid-cols-5">
+  <section class="card xl:col-span-2">
+    <div class="card-head"><h2>Braucht Aufmerksamkeit</h2><span class="text-xs text-zinc-500">{{ attention|length }}</span></div>
+    {% if attention %}
+    <ul class="divide-y divide-zinc-200/70 dark:divide-white/5">
+      {% for d in attention %}
+      <li>
+        <a href="/devices/{{ d.id }}" class="flex items-center gap-3 px-5 py-3.5 transition hover:bg-zinc-500/5">
+          <span class="grid size-9 place-items-center rounded-lg bg-zinc-500/10 text-zinc-500">{{ icon("server") }}</span>
+          <span class="min-w-0 flex-1">
+            <span class="block truncate text-sm font-medium">{{ d.name }}</span>
+            <span class="flex flex-wrap gap-x-3 text-xs text-zinc-500">
+              {% if d.facts.updates %}<span>{{ d.facts.updates }} Updates</span>{% endif %}
+              {% if d.facts.security_updates %}<span class="text-rose-500">{{ d.facts.security_updates }} Sicherheit</span>{% endif %}
+              {% if d.facts.reboot_required %}<span class="text-amber-500">Neustart nötig</span>{% endif %}
+            </span>
+          </span>
+          {{ pill(d.state, 'data-device-pill="%d"'|format(d.id)) }}
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <div class="empty">{{ icon("check", "size-6 text-emerald-500") }}<p>Alles im grünen Bereich.</p></div>
+    {% endif %}
+  </section>
+
+  <section class="card xl:col-span-3">
+    <div class="card-head"><h2>Letzte Aktionen</h2><a href="/actions" class="text-xs font-medium text-indigo-500 hover:underline">Alle anzeigen</a></div>
+    {% if recent %}
+    <div class="overflow-x-auto">
+      <table class="table"><tbody>{% for a in recent %}{{ action_row(a) }}{% endfor %}</tbody></table>
+    </div>
+    {% else %}
+    <div class="empty">{{ icon("list", "size-6") }}<p>Noch keine Aktionen ausgeführt.</p></div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

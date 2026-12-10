@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon, action_row %}
+{% block title %}Aktionslog{% endblock %}
+{% block content %}
+<div class="flex flex-wrap items-end justify-between gap-4">
+  <div>
+    <h1 class="page-title">Aktionslog</h1>
+    <p class="page-sub">Jeder Befehl und jede Antwort der Server – vollständig protokolliert.</p>
+  </div>
+  <form method="get" class="flex flex-wrap gap-2" data-autosubmit>
+    <select name="device" class="input w-auto py-1.5">
+      <option value="">Alle Geräte</option>
+      {% for dv in devices %}<option value="{{ dv.id }}" {{ "selected" if f_device == dv.id }}>{{ dv.name }}</option>{% endfor %}
+    </select>
+    <select name="status" class="input w-auto py-1.5">
+      <option value="">Alle Status</option>
+      {% for key, s in STATUS.items() %}<option value="{{ key }}" {{ "selected" if f_status == key }}>{{ s[0] }}</option>{% endfor %}
+    </select>
+  </form>
+</div>
+
+<div class="card mt-8 overflow-hidden">
+  {% if actions %}
+  <div class="overflow-x-auto">
+    <table class="table">
+      <thead><tr><th>ID</th><th>Gerät</th><th>Aktion</th><th>Status</th><th>Benutzer</th><th>Gestartet</th></tr></thead>
+      <tbody>{% for a in actions %}{{ action_row(a) }}{% endfor %}</tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty py-16">{{ icon("list", "size-6") }}<p>Keine Aktionen gefunden.</p></div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon, pill, ts %}
+{% block title %}Aktion #{{ a.id }}{% endblock %}
+{% block content %}
+<a href="/actions" class="text-sm text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100">← Aktionslog</a>
+<div class="mt-3 flex flex-wrap items-start justify-between gap-4">
+  <div>
+    <div class="flex flex-wrap items-center gap-3">
+      <h1 class="page-title">{{ KINDS.get(a.kind, a.kind) }}</h1>
+      {{ pill(STATUS[a.status], 'id="action-pill" data-action-pill="%d"'|format(a.id)) }}
+    </div>
+    <p class="page-sub">
+      #{{ a.id }} auf
+      {% if a.device_id %}<a href="/devices/{{ a.device_id }}" class="font-medium text-zinc-700 hover:underline dark:text-zinc-200">{{ a.device_name }}</a>{% else %}{{ a.device_name }} (gelöscht){% endif %}
+      · gestartet von {{ a.username }} · {{ ts(a.started) }}
+    </p>
+  </div>
+  <form method="post" action="/actions/{{ a.id }}/cancel" id="cancel-form" class="{{ 'hidden' if a.status not in ('running', 'waiting_input') }}" data-confirm="Die laufende Aktion wird abgebrochen und die SSH-Sitzung geschlossen.">
+    <button class="btn btn-ghost text-rose-500">{{ icon("x") }} Abbrechen</button>
+  </form>
+</div>
+
+<div class="terminal-wrap mt-6" id="terminal-wrap">
+  <div class="flex items-center gap-2 border-b border-white/5 px-4 py-2.5">
+    <span class="size-3 rounded-full bg-rose-500/80"></span><span class="size-3 rounded-full bg-amber-500/80"></span><span class="size-3 rounded-full bg-emerald-500/80"></span>
+    <span class="ml-3 truncate font-mono text-xs text-zinc-500">root@{{ a.device_name }}</span>
+    <button type="button" id="scroll-toggle" class="ml-auto flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-zinc-400 hover:bg-white/5" title="Auto-Scroll">
+      {{ icon("pause", "size-3") }}<span>Auto-Scroll</span>
+    </button>
+  </div>
+  <div id="terminal" class="terminal" role="log" aria-live="polite">
+    <div class="skeleton-lines"><span></span><span></span><span></span></div>
+  </div>
+
+  <form id="composer" class="composer {{ 'hidden' if a.status not in ('running', 'waiting_input') }}" autocomplete="off">
+    <div id="waiting-hint" class="mb-2 hidden items-center gap-2 text-xs font-medium text-amber-400">
+      <span class="relative flex size-2"><span class="absolute inline-flex size-full animate-ping rounded-full bg-amber-400 opacity-75"></span><span class="relative inline-flex size-2 rounded-full bg-amber-400"></span></span>
+      Der Server wartet auf eine Eingabe
+    </div>
+    <div class="flex items-center gap-2">
+      <span class="font-mono text-sm text-amber-400">›</span>
+      <input id="composer-input" name="text" class="min-w-0 flex-1 bg-transparent font-mono text-sm text-zinc-100 placeholder:text-zinc-600 focus:outline-none" placeholder="Antwort an den Server senden …">
+      <button type="button" class="quick" data-answer="y">Y</button>
+      <button type="button" class="quick" data-answer="n">N</button>
+      <button type="button" class="quick" data-answer="">↵</button>
+      <button class="btn btn-primary btn-sm">{{ icon("send", "size-3.5") }} Senden</button>
+    </div>
+  </form>
+</div>
+
+<details class="card mt-6 p-5">
+  <summary class="cursor-pointer text-sm font-semibold">Ausgeführter Befehl</summary>
+  <pre class="mt-3 overflow-x-auto rounded-xl bg-zinc-500/10 p-4 font-mono text-xs leading-relaxed">{{ a.command }}</pre>
+</details>
+{% endblock %}

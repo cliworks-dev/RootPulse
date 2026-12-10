@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Anmelden{% endblock %}
+{% block bare %}
+<main class="grid min-h-screen place-items-center px-4">
+  <div class="w-full max-w-sm">
+    <div class="mb-8 flex flex-col items-center text-center">
+      <span class="grid size-14 place-items-center rounded-2xl bg-gradient-to-br from-indigo-500 to-fuchsia-500 text-white shadow-xl shadow-indigo-500/30">{{ icon("pulse", "size-7") }}</span>
+      <h1 class="mt-5 text-2xl font-semibold tracking-tight">Willkommen bei RootPulse</h1>
+      <p class="mt-1 text-sm text-zinc-500">Melde dich an, um deine Geräte zu verwalten.</p>
+    </div>
+    <form method="post" action="/login" class="card space-y-4 p-6">
+      {% from "_ui.html" import field %}
+      {{ field("Benutzername", "username", required=True, attrs='autocomplete="username" autofocus') }}
+      {{ field("Passwort", "password", type="password", required=True, attrs='autocomplete="current-password"') }}
+      <button class="btn btn-primary w-full justify-center py-2.5">Anmelden</button>
+    </form>
+  </div>
+</main>
+{% endblock %}

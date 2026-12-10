@@ -1,0 +1,8 @@
+.env
+.git
+__pycache__
+*.db*
+tests
+testdevice
+app/static/app.css
+app/static/InterVariable.woff2

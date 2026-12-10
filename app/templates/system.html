@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon, ts %}
+{% block title %}System{% endblock %}
+{% block content %}
+<div class="flex flex-wrap items-end justify-between gap-4">
+  <div>
+    <h1 class="page-title">System & Updates</h1>
+    <p class="page-sub">RootPulse aktualisiert sich selbst aus <code class="font-mono">{{ repo }}</code> (GitHub Releases → ghcr.io).</p>
+  </div>
+  <form method="post" action="/system/check"><button class="btn btn-ghost">{{ icon("refresh") }} Nach Updates suchen</button></form>
+</div>
+
+{% if updating %}
+<div id="update-progress" class="card mt-8 flex items-center gap-4 border-indigo-500/30 p-6">
+  <span class="size-6 animate-spin rounded-full border-2 border-indigo-500 border-t-transparent"></span>
+  <div>
+    <div class="font-semibold">Update läuft …</div>
+    <div class="text-sm text-zinc-500" id="update-status">Neues Image wird geladen, RootPulse startet gleich neu. Die Seite lädt automatisch neu.</div>
+  </div>
+</div>
+{% endif %}
+
+<div class="mt-8 grid gap-4 sm:grid-cols-2">
+  <div class="card p-6">
+    <div class="text-xs font-medium uppercase tracking-wider text-zinc-500">Installiert</div>
+    <div class="mt-2 font-mono text-3xl font-semibold tracking-tight" id="current-version">{{ version }}</div>
+  </div>
+  <div class="card relative overflow-hidden p-6 {{ 'ring-2 ring-indigo-500/40' if update_available }}">
+    {% if update_available %}<div class="absolute -right-8 -top-8 size-32 rounded-full bg-gradient-to-br from-indigo-500 to-fuchsia-500 opacity-20 blur-2xl"></div>{% endif %}
+    <div class="text-xs font-medium uppercase tracking-wider text-zinc-500">Neueste Version</div>
+    {% if latest.tag %}
+      <div class="mt-2 flex items-center gap-3">
+        <span class="font-mono text-3xl font-semibold tracking-tight">{{ latest.tag }}</span>
+        {% if update_available %}<span class="pill pill-running"><span class="dot"></span>Update verfügbar</span>
+        {% else %}<span class="pill pill-success"><span class="dot"></span>Aktuell</span>{% endif %}
+      </div>
+      <div class="mt-1 text-xs text-zinc-500">geprüft {{ ts(latest.checked, "ago") }} · <a href="{{ latest.url }}" target="_blank" rel="noopener" class="text-indigo-500 hover:underline">auf GitHub ansehen</a></div>
+    {% elif latest.error %}
+      <p class="mt-2 text-sm text-rose-500">{{ latest.error }}</p>
+    {% else %}
+      <p class="mt-2 text-sm text-zinc-500">Noch nicht geprüft.</p>
+    {% endif %}
+  </div>
+</div>
+
+{% if update_available %}
+<section class="card mt-6">
+  <div class="card-head"><h2>Was ist neu in {{ latest.tag }}</h2></div>
+  <pre class="max-h-80 overflow-auto whitespace-pre-wrap px-5 py-4 font-sans text-sm leading-relaxed text-zinc-600 dark:text-zinc-300">{{ latest.notes or "Keine Release-Notes." }}</pre>
+  <div class="flex flex-wrap items-center justify-end gap-3 border-t border-zinc-200/70 px-5 py-4 dark:border-white/5">
+    {% if not docker %}
+      <span class="text-sm text-amber-600 dark:text-amber-400">Docker-Socket nicht gemountet – Update per Knopfdruck nicht möglich.</span>
+    {% elif busy %}
+      <span class="text-sm text-amber-600 dark:text-amber-400">{{ busy }} Aktion(en) laufen noch.</span>
+    {% endif %}
+    <form method="post" action="/system/update" data-confirm="RootPulse lädt {{ latest.tag }} und startet neu. Das dauert meist unter einer Minute.">
+      <button class="btn btn-primary" {{ "disabled" if not docker or busy }}>{{ icon("download") }} Jetzt auf {{ latest.tag }} aktualisieren</button>
+    </form>
+  </div>
+</section>
+{% endif %}
+
+<div class="mt-6 grid gap-4 sm:grid-cols-2">
+  <div class="card flex items-center gap-3 p-5">
+    <span class="grid size-9 place-items-center rounded-xl {{ 'bg-emerald-500/10 text-emerald-500' if docker else 'bg-zinc-500/10 text-zinc-500' }}">{{ icon("server") }}</span>
+    <div><div class="text-sm font-medium">Docker-Socket</div><div class="text-xs text-zinc-500">{{ "verbunden – Selbst-Update möglich" if docker else "nicht gemountet" }}</div></div>
+  </div>
+  <div class="card flex items-center gap-3 p-5">
+    <span class="grid size-9 place-items-center rounded-xl {{ 'bg-emerald-500/10 text-emerald-500' if has_token else 'bg-amber-500/10 text-amber-500' }}">{{ icon("key") }}</span>
+    <div><div class="text-sm font-medium">GitHub-Token</div><div class="text-xs text-zinc-500">{{ "gesetzt" if has_token else "fehlt – nötig für privates Repo (ROOTPULSE_GITHUB_TOKEN)" }}</div></div>
+  </div>
+</div>
+
+{% if last_log %}
+<details class="card mt-6 p-5" {{ "open" if updating }}>
+  <summary class="cursor-pointer text-sm font-semibold">Protokoll des letzten Updates</summary>
+  <pre class="mt-3 max-h-80 overflow-auto rounded-xl bg-zinc-950 p-4 font-mono text-xs leading-relaxed text-zinc-300">{{ last_log }}</pre>
+</details>
+{% endif %}
+{% endblock %}

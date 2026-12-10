@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon, pill, ts, action_row, device_form, modal %}
+{% block title %}{{ d.name }}{% endblock %}
+{% block content %}
+{% set f = d.facts %}
+<a href="/devices" class="text-sm text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100">← Geräte</a>
+<div class="mt-3 flex flex-wrap items-start justify-between gap-4">
+  <div class="flex items-center gap-4">
+    <span class="grid size-14 place-items-center rounded-2xl bg-gradient-to-br from-indigo-500 to-fuchsia-500 text-white shadow-lg shadow-indigo-500/20">{{ icon("server", "size-6") }}</span>
+    <div>
+      <div class="flex items-center gap-3">
+        <h1 class="page-title">{{ d.name }}</h1>
+        {{ pill(d.state, 'data-device-pill="%d"'|format(d.id)) }}
+      </div>
+      <p class="page-sub font-mono">{{ d.username }}@{{ d.host }}:{{ d.port }} → su {{ d.root_username }}</p>
+    </div>
+  </div>
+  <div class="flex flex-wrap gap-2">
+    <button type="button" class="btn btn-ghost" data-open="device-edit">{{ icon("pencil") }} Bearbeiten</button>
+    <form method="post" action="/devices/{{ d.id }}/delete" data-confirm="Gerät „{{ d.name }}“ wird gelöscht. Das Aktionslog bleibt erhalten.">
+      <button class="btn btn-ghost text-rose-500">{{ icon("trash") }} Löschen</button>
+    </form>
+  </div>
+</div>
+
+<form method="post" action="/actions" class="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+  <input type="hidden" name="device_ids" value="{{ d.id }}">
+  {% for kind, ic, desc, confirm in [
+      ("inventory", "refresh", "Version & Details abrufen", ""),
+      ("update", "download", "apt-get update", ""),
+      ("upgrade", "upgrade", "apt-get dist-upgrade", "Auf diesem Gerät wird ein System-Upgrade gestartet."),
+      ("reboot", "power", "Gerät neu starten", "Das Gerät wird sofort neu gestartet.")] %}
+  <button class="action-tile" name="kind" value="{{ kind }}" {% if confirm %}data-confirm="{{ confirm }}"{% endif %}>
+    <span class="action-tile-icon {{ 'text-rose-500' if kind == 'reboot' }}">{{ icon(ic) }}</span>
+    <span class="text-left"><span class="block text-sm font-medium">{{ KINDS[kind] }}</span><span class="block text-xs text-zinc-500">{{ desc }}</span></span>
+  </button>
+  {% endfor %}
+  <button type="button" class="action-tile" data-open="custom-cmd">
+    <span class="action-tile-icon">{{ icon("terminal") }}</span>
+    <span class="text-left"><span class="block text-sm font-medium">Eigener Befehl</span><span class="block text-xs text-zinc-500">beliebig als root</span></span>
+  </button>
+  {% call modal("custom-cmd", "Befehl als root auf " ~ d.name) %}
+    <label class="block">
+      <span class="label">Befehl (läuft in <code>bash -c</code> als root)</span>
+      <textarea name="command" rows="4" class="input mt-1.5 font-mono text-[13px]" placeholder="systemctl status nginx"></textarea>
+    </label>
+    <div class="mt-5 flex justify-end gap-2">
+      <button type="button" class="btn btn-ghost" data-close>Abbrechen</button>
+      <button class="btn btn-primary" name="kind" value="custom">{{ icon("terminal") }} Ausführen</button>
+    </div>
+  {% endcall %}
+</form>
+
+<div class="mt-6 grid gap-6 lg:grid-cols-3">
+  <section class="card lg:col-span-2">
+    <div class="card-head"><h2>Gerätedetails</h2><span class="text-xs text-zinc-500">Stand: {{ ts(d.last_seen, "ago") }}</span></div>
+    {% if f %}
+    <dl class="grid gap-px overflow-hidden bg-zinc-200/70 sm:grid-cols-2 dark:bg-white/5">
+      {% for label, value in [
+          ("Betriebssystem", f.os), ("Version", f.os_version), ("Kernel", f.kernel), ("Architektur", f.arch),
+          ("Hostname", f.hostname), ("Uptime", f.uptime), ("CPUs", f.cpus),
+          ("Pakete installiert", f.packages), ("IP-Adressen", (f.ips or [])|join(", "))] %}
+      <div class="bg-white px-5 py-3.5 dark:bg-zinc-900">
+        <dt class="text-xs text-zinc-500">{{ label }}</dt>
+        <dd class="mt-0.5 break-words text-sm font-medium">{{ value if value not in (None, "") else "–" }}</dd>
+      </div>
+      {% endfor %}
+      {% for label, total, avail in [("Arbeitsspeicher", f.mem_total, f.mem_avail), ("Root-Dateisystem", f.disk_total, f.disk_avail)] %}
+      <div class="bg-white px-5 py-3.5 dark:bg-zinc-900">
+        <dt class="text-xs text-zinc-500">{{ label }}</dt>
+        {% if total %}
+        {% set used = ((total - avail) / total * 100)|round|int %}
+        <dd class="mt-1.5 flex items-center gap-3">
+          <span class="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-200 dark:bg-white/10"><span class="block h-full rounded-full {{ 'bg-rose-500' if used > 90 else 'bg-amber-500' if used > 75 else 'bg-indigo-500' }}" style="width: {{ used }}%"></span></span>
+          <span class="text-xs tabular-nums text-zinc-500">{{ (total - avail)|bytes }} / {{ total|bytes }}</span>
+        </dd>
+        {% else %}<dd class="mt-0.5 text-sm">–</dd>{% endif %}
+      </div>
+      {% endfor %}
+    </dl>
+    {% else %}
+    <div class="empty">{{ icon("cpu", "size-6") }}<p>Noch keine Daten – „Inventar aktualisieren“ ausführen.</p></div>
+    {% endif %}
+  </section>
+
+  <div class="space-y-6">
+    <section class="card p-5">
+      <h2 class="text-sm font-semibold">Updates</h2>
+      <div class="mt-4 grid grid-cols-2 gap-3">
+        <div class="rounded-xl bg-sky-500/10 p-3"><div class="text-2xl font-semibold tabular-nums text-sky-600 dark:text-sky-400">{{ f.updates if f.updates is not none else "–" }}</div><div class="text-xs text-zinc-500">ausstehend</div></div>
+        <div class="rounded-xl bg-rose-500/10 p-3"><div class="text-2xl font-semibold tabular-nums text-rose-600 dark:text-rose-400">{{ f.security_updates if f.security_updates is not none else "–" }}</div><div class="text-xs text-zinc-500">Sicherheit</div></div>
+      </div>
+      {% if f.reboot_required %}<p class="mt-3 flex items-center gap-2 rounded-xl bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">{{ icon("power") }} Neustart erforderlich</p>{% endif %}
+    </section>
+    <section class="card p-5">
+      <h2 class="flex items-center gap-2 text-sm font-semibold">{{ icon("key") }} SSH-Host-Key</h2>
+      {% if d.host_key %}
+      <p class="mt-3 break-all font-mono text-xs text-zinc-500">{{ d.host_key[:80] }}…</p>
+      <form method="post" action="/devices/{{ d.id }}/reset-hostkey" class="mt-3" data-confirm="Nur zurücksetzen, wenn das Gerät neu installiert wurde. Beim nächsten Kontakt wird der neue Key ungeprüft übernommen.">
+        <button class="btn btn-ghost btn-sm">Host-Key zurücksetzen</button>
+      </form>
+      {% else %}
+      <p class="mt-3 text-sm text-zinc-500">Wird beim ersten Kontakt gespeichert (Trust on first use).</p>
+      {% endif %}
+    </section>
+  </div>
+</div>
+
+<section class="card mt-6">
+  <div class="card-head"><h2>Aktionshistorie</h2><a href="/actions?device={{ d.id }}" class="text-xs font-medium text-indigo-500 hover:underline">Im Aktionslog filtern</a></div>
+  {% if actions %}
+  <div class="overflow-x-auto"><table class="table"><tbody>{% for a in actions %}{{ action_row(a, False) }}{% endfor %}</tbody></table></div>
+  {% else %}<div class="empty"><p>Noch keine Aktionen.</p></div>{% endif %}
+</section>
+
+{% call modal("device-edit", "Gerät bearbeiten") %}{{ device_form("/devices/%d"|format(d.id), d) }}{% endcall %}
+{% endblock %}

@@ -1,0 +1,140 @@
+"""Action execution, live event fan-out and the server action log."""
+import asyncio
+import json
+import time
+
+import asyncssh
+
+from . import crypto, db, inventory, ssh
+
+COMMANDS = {
+    "inventory": ("Inventar aktualisieren", inventory.SCRIPT),
+    "update": ("Paketlisten aktualisieren", "apt-get update"),
+    # -y only confirms the main question; dpkg conffile prompts still reach the UI on purpose.
+    "upgrade": ("System-Upgrade", "apt-get update && apt-get -y dist-upgrade"),
+    "reboot": ("Neustart", "nohup sh -c 'sleep 2; systemctl reboot' >/dev/null 2>&1 &"),
+    "custom": ("Eigener Befehl", None),
+}
+KIND_LABELS = {k: v[0] for k, v in COMMANDS.items()}
+
+STATUS = {
+    "running": ["Läuft", "running"],
+    "waiting_input": ["Wartet auf Eingabe", "waiting"],
+    "success": ["Erfolgreich", "success"],
+    "failed": ["Fehlgeschlagen", "failed"],
+    "interrupted": ["Unterbrochen", "muted"],
+}
+ACTIVE = ("running", "waiting_input")
+
+running: dict[int, tuple[asyncio.Task, asyncio.Queue]] = {}
+clients: set["Client"] = set()
+
+
+class Client:
+    def __init__(self, action_id: int):
+        self.action_id = action_id
+        self.queue: asyncio.Queue = asyncio.Queue()
+
+
+def broadcast(ev: dict):
+    for c in clients:
+        if ev["t"] == "status" or ev.get("action_id") == c.action_id:
+            c.queue.put_nowait(ev)
+
+
+def log_event(row) -> dict:
+    return {"t": "log", "id": row["id"], "action_id": row["action_id"], "ts": row["ts"],
+            "stream": row["stream"], "data": row["data"], "user": row["username"]}
+
+
+def log(action_id: int, stream: str, data: str, user: str | None = None):
+    ts = time.time()
+    lid = db.x("INSERT INTO action_log(action_id, ts, stream, data, username) VALUES (?,?,?,?,?)",
+               action_id, ts, stream, data, user)
+    broadcast({"t": "log", "id": lid, "action_id": action_id, "ts": ts,
+               "stream": stream, "data": data, "user": user})
+
+
+def waiting_count() -> int:
+    return db.q1("SELECT COUNT(*) FROM actions WHERE status='waiting_input'")[0]
+
+
+def set_status(action_id: int, status: str, exit_code: int | None = None):
+    finished = None if status in ACTIVE else time.time()
+    db.x("UPDATE actions SET status=?, exit_code=COALESCE(?, exit_code), finished=? WHERE id=?",
+         status, exit_code, finished, action_id)
+    a = db.q1("SELECT device_id, device_name, kind FROM actions WHERE id=?", action_id)
+    broadcast({"t": "status", "action_id": action_id, "status": status, "device_id": a["device_id"],
+               "device_name": a["device_name"], "kind": KIND_LABELS.get(a["kind"], a["kind"]),
+               "waiting": waiting_count()})
+
+
+def start(device_id: int, kind: str, command: str | None, username: str) -> int:
+    dev = db.q1("SELECT * FROM devices WHERE id=?", device_id)
+    if not dev:
+        raise ValueError("Gerät nicht gefunden")
+    command = COMMANDS[kind][1] or command
+    aid = db.x("INSERT INTO actions(device_id, device_name, username, kind, command, status, started) "
+               "VALUES (?,?,?,?,?, 'running', ?)", device_id, dev["name"], username, kind, command, time.time())
+    queue: asyncio.Queue = asyncio.Queue()
+    running[aid] = (asyncio.create_task(_run(aid, dict(dev), kind, command, queue)), queue)
+    set_status(aid, "running")
+    return aid
+
+
+def send_input(action_id: int, text: str, username: str) -> bool:
+    if action_id not in running:
+        return False
+    log(action_id, "in", text, username)
+    running[action_id][1].put_nowait(text)
+    return True
+
+
+def cancel(action_id: int, username: str) -> bool:
+    if action_id not in running:
+        return False
+    log(action_id, "sys", f"Abbruch angefordert von {username}.")
+    running[action_id][0].cancel()
+    return True
+
+
+async def _run(aid: int, dev: dict, kind: str, command: str, queue: asyncio.Queue):
+    output: list[str] = []
+
+    def emit(stream, text):
+        if stream == "out":
+            output.append(text)
+        log(aid, stream, text)
+
+    try:
+        creds = {
+            "host": dev["host"], "port": dev["port"], "host_key": dev["host_key"],
+            "username": dev["username"], "password": crypto.decrypt(dev["password_enc"]),
+            "root_username": dev["root_username"], "root_password": crypto.decrypt(dev["root_password_enc"]),
+        }
+        code, new_key = await ssh.run_as_root(
+            creds, command, emit,
+            lambda w: set_status(aid, "waiting_input" if w else "running"), queue)
+        if new_key:
+            db.x("UPDATE devices SET host_key=? WHERE id=?", new_key, dev["id"])
+            log(aid, "sys", f"Host-Key beim ersten Kontakt gespeichert: {new_key[:60]}…")
+        db.x("UPDATE devices SET last_seen=? WHERE id=?", time.time(), dev["id"])
+        if kind == "inventory" and code == 0:
+            facts = inventory.parse("".join(output))
+            db.x("UPDATE devices SET facts_json=? WHERE id=?", json.dumps(facts), dev["id"])
+            log(aid, "sys", "Gerätedaten aktualisiert.")
+        log(aid, "sys", f"Beendet mit Exit-Code {code}.")
+        set_status(aid, "success" if code == 0 else "failed", code)
+        if kind == "upgrade" and code == 0 and db.q1("SELECT 1 FROM devices WHERE id=?", dev["id"]):
+            start(dev["id"], "inventory", None, "system")
+    except asyncio.CancelledError:
+        log(aid, "sys", "Aktion abgebrochen.")
+        set_status(aid, "failed")
+    except (ssh.SSHError, asyncssh.Error, OSError, asyncio.TimeoutError, ValueError) as e:
+        log(aid, "sys", f"Fehler: {e}")
+        set_status(aid, "failed")
+    except Exception as e:  # never leave an action stuck in "running"
+        log(aid, "sys", f"Interner Fehler: {type(e).__name__}: {e}")
+        set_status(aid, "failed")
+    finally:
+        running.pop(aid, None)

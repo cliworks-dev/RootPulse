@@ -1,0 +1,87 @@
+{% from "_ui.html" import icon %}<!doctype html>
+<html lang="de" class="h-full">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{% endblock %} · RootPulse</title>
+  <script>document.documentElement.classList.toggle("dark", (localStorage.theme || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")) === "dark")</script>
+  <link rel="preload" href="/static/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/app.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236366f1' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 12h-4l-3 9L9 3l-3 9H2'/%3E%3C/svg%3E">
+</head>
+<body class="min-h-full bg-zinc-50 text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100">
+<div class="bg-aurora" aria-hidden="true"></div>
+
+{% if user %}
+<aside id="sidebar" class="sidebar">
+  <a href="/" class="flex items-center gap-3 px-3 pb-6 pt-1">
+    <span class="grid size-9 place-items-center rounded-xl bg-gradient-to-br from-indigo-500 to-fuchsia-500 text-white shadow-lg shadow-indigo-500/30">{{ icon("pulse", "size-5") }}</span>
+    <span>
+      <span class="block text-[15px] font-semibold tracking-tight">RootPulse</span>
+      <span class="block text-xs text-zinc-500">Linux Device Management</span>
+    </span>
+  </a>
+  <nav class="flex flex-col gap-1">
+    {% for href, label, ic in [("/", "Dashboard", "dashboard"), ("/devices", "Geräte", "server"), ("/actions", "Aktionslog", "list"), ("/users", "Benutzer", "users"), ("/system", "System", "download")] %}
+    <a href="{{ href }}" class="nav-link {{ 'active' if (path == href or (href != '/' and path.startswith(href))) }}">{{ icon(ic) }} {{ label }}</a>
+    {% endfor %}
+  </nav>
+
+  <a href="/actions?status=waiting_input" id="waiting-card" class="waiting-card {{ 'hidden' if not waiting }}">
+    <span class="relative grid size-8 place-items-center rounded-lg bg-amber-500/15 text-amber-500">
+      {{ icon("message") }}<span class="absolute -right-0.5 -top-0.5 size-2.5 animate-ping rounded-full bg-amber-400"></span>
+    </span>
+    <span class="min-w-0">
+      <span class="block text-sm font-semibold text-amber-600 dark:text-amber-300"><span id="waiting-count">{{ waiting }}</span> Rückfrage(n)</span>
+      <span class="block text-xs text-zinc-500">Geräte warten auf Antwort</span>
+    </span>
+  </a>
+
+  <a href="/system" class="mt-auto flex items-center justify-between rounded-xl px-3 py-2 text-xs text-zinc-500 transition hover:bg-zinc-500/10">
+    <span class="font-mono">{{ version }}</span>
+    {% if update_available %}<span class="pill pill-running"><span class="dot"></span>Update verfügbar</span>{% endif %}
+  </a>
+  <div class="flex items-center gap-2 border-t border-zinc-200 pt-4 dark:border-white/5">
+    <span class="grid size-8 place-items-center rounded-full bg-zinc-200 text-xs font-semibold uppercase dark:bg-white/10">{{ user.username[:2] }}</span>
+    <span class="min-w-0 flex-1 truncate text-sm font-medium">{{ user.username }}</span>
+    <button type="button" class="btn-icon" data-theme-toggle title="Theme wechseln">
+      <span class="dark:hidden">{{ icon("moon") }}</span><span class="hidden dark:inline">{{ icon("sun") }}</span>
+    </button>
+    <form method="post" action="/logout"><button class="btn-icon" title="Abmelden">{{ icon("logout") }}</button></form>
+  </div>
+</aside>
+<div id="sidebar-backdrop" class="fixed inset-0 z-30 hidden bg-black/40 backdrop-blur-sm lg:hidden"></div>
+
+<div class="lg:pl-72">
+  <header class="sticky top-0 z-20 flex items-center gap-3 border-b border-zinc-200/70 bg-white/70 px-4 py-3 backdrop-blur-xl lg:hidden dark:border-white/5 dark:bg-zinc-950/70">
+    <button type="button" class="btn-icon" data-sidebar-toggle aria-label="Menü">{{ icon("menu", "size-5") }}</button>
+    <span class="font-semibold">RootPulse</span>
+  </header>
+  <main class="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-10 lg:py-10">
+    {% block content %}{% endblock %}
+  </main>
+</div>
+{% else %}
+{% block bare %}{% endblock %}
+{% endif %}
+
+<div id="toasts" class="pointer-events-none fixed inset-x-4 bottom-4 z-[60] flex flex-col items-end gap-2 sm:left-auto sm:w-96"></div>
+
+<dialog id="confirm-dialog" class="modal max-w-md">
+  <div class="flex gap-4 px-6 pt-6">
+    <span class="grid size-10 shrink-0 place-items-center rounded-full bg-rose-500/10 text-rose-500">{{ icon("alert", "size-5") }}</span>
+    <div>
+      <h2 class="text-base font-semibold">Bist du sicher?</h2>
+      <p id="confirm-text" class="mt-1 text-sm text-zinc-500"></p>
+    </div>
+  </div>
+  <div class="flex justify-end gap-2 px-6 py-5">
+    <button type="button" class="btn btn-ghost" data-close>Abbrechen</button>
+    <button type="button" class="btn btn-danger" id="confirm-ok">Fortfahren</button>
+  </div>
+</dialog>
+
+<script>window.RP = {{ {"flashes": flashes, "status": STATUS, "action": (a.id if a is defined else 0), "loggedIn": user is not none}|tojson }};</script>
+<script src="/static/app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon, pill, ts, device_form, modal %}
+{% block title %}Geräte{% endblock %}
+{% block content %}
+<div class="flex flex-wrap items-end justify-between gap-4">
+  <div>
+    <h1 class="page-title">Geräte</h1>
+    <p class="page-sub">{{ devices|length }} Gerät(e) · alle Befehle laufen per SSH als root.</p>
+  </div>
+  <button type="button" class="btn btn-primary" data-open="device-new">{{ icon("plus") }} Gerät hinzufügen</button>
+</div>
+
+<form method="post" action="/actions" id="bulk-form" class="mt-8">
+  <div class="bulk-bar" id="bulk-bar">
+    <span class="text-sm"><b id="bulk-count">0</b> ausgewählt</span>
+    <span class="mx-1 h-5 w-px bg-zinc-300 dark:bg-white/10"></span>
+    <button class="btn btn-ghost btn-sm" name="kind" value="inventory" data-bulk>{{ icon("refresh") }} Inventar</button>
+    <button class="btn btn-ghost btn-sm" name="kind" value="update" data-bulk>{{ icon("download") }} apt update</button>
+    <button class="btn btn-ghost btn-sm" name="kind" value="upgrade" data-bulk data-confirm="Auf allen ausgewählten Geräten wird ein System-Upgrade gestartet.">{{ icon("upgrade") }} Upgrade</button>
+    <button type="button" class="btn btn-ghost btn-sm" data-open="custom-cmd" data-bulk>{{ icon("terminal") }} Befehl</button>
+    <button class="btn btn-ghost btn-sm text-rose-500" name="kind" value="reboot" data-bulk data-confirm="Alle ausgewählten Geräte werden neu gestartet.">{{ icon("power") }} Neustart</button>
+  </div>
+
+  {% call modal("custom-cmd", "Eigenen Befehl als root ausführen") %}
+    <label class="block">
+      <span class="label">Befehl (läuft in <code>bash -c</code> als root)</span>
+      <textarea name="command" rows="4" class="input mt-1.5 font-mono text-[13px]" placeholder="systemctl status nginx"></textarea>
+    </label>
+    <div class="mt-5 flex justify-end gap-2">
+      <button type="button" class="btn btn-ghost" data-close>Abbrechen</button>
+      <button class="btn btn-primary" name="kind" value="custom">{{ icon("terminal") }} Ausführen</button>
+    </div>
+  {% endcall %}
+
+  {% if devices %}
+  <div class="card overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="table">
+        <thead>
+          <tr>
+            <th class="w-10"><input type="checkbox" class="check" id="check-all" aria-label="Alle auswählen"></th>
+            <th>Gerät</th><th>Betriebssystem</th><th>Kernel</th><th>Updates</th><th>Status</th><th>Zuletzt gesehen</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for d in devices %}
+          <tr class="row-link" data-href="/devices/{{ d.id }}">
+            <td><input type="checkbox" class="check" name="device_ids" value="{{ d.id }}" aria-label="{{ d.name }} auswählen"></td>
+            <td>
+              <div class="flex items-center gap-3">
+                <span class="grid size-9 place-items-center rounded-lg bg-gradient-to-br from-zinc-500/10 to-zinc-500/5 text-zinc-500 ring-1 ring-inset ring-zinc-500/10">{{ icon("server") }}</span>
+                <div>
+                  <div class="font-medium">{{ d.name }}</div>
+                  <div class="font-mono text-xs text-zinc-500">{{ d.host }}{% if d.port != 22 %}:{{ d.port }}{% endif %}</div>
+                </div>
+              </div>
+            </td>
+            <td>{{ d.facts.os or "–" }}</td>
+            <td class="font-mono text-xs">{{ d.facts.kernel or "–" }}</td>
+            <td>
+              {% if d.facts.updates %}
+                <span class="chip chip-sky">{{ d.facts.updates }}</span>
+                {% if d.facts.security_updates %}<span class="chip chip-rose" title="Sicherheits-Updates">{{ icon("shield", "size-3") }}{{ d.facts.security_updates }}</span>{% endif %}
+              {% elif d.facts.updates == 0 %}<span class="chip chip-emerald">{{ icon("check", "size-3") }} aktuell</span>
+              {% else %}<span class="text-zinc-400">–</span>{% endif %}
+              {% if d.facts.reboot_required %}<span class="chip chip-amber" title="Neustart erforderlich">{{ icon("power", "size-3") }}</span>{% endif %}
+            </td>
+            <td>{{ pill(d.state, 'data-device-pill="%d"'|format(d.id)) }}</td>
+            <td class="text-zinc-500">{{ ts(d.last_seen, "ago") }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% else %}
+  <div class="card empty py-16">
+    <span class="grid size-12 place-items-center rounded-2xl bg-indigo-500/10 text-indigo-500">{{ icon("server", "size-6") }}</span>
+    <p class="font-medium text-zinc-700 dark:text-zinc-200">Noch keine Geräte</p>
+    <p>Füge dein erstes Linux-Gerät hinzu – die Verbindung wird sofort getestet.</p>
+    <button type="button" class="btn btn-primary mt-2" data-open="device-new">{{ icon("plus") }} Gerät hinzufügen</button>
+  </div>
+  {% endif %}
+</form>
+
+{% call modal("device-new", "Neues Gerät") %}{{ device_form("/devices") }}{% endcall %}
+{% endblock %}

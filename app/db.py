@@ -1,0 +1,73 @@
+import os
+import sqlite3
+
+DB_PATH = os.environ.get("ROOTPULSE_DB", "/data/rootpulse.db")
+os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
+
+# Single connection, only used from the asyncio event loop thread (all routes are async).
+conn = sqlite3.connect(DB_PATH, isolation_level=None, check_same_thread=False)
+conn.row_factory = sqlite3.Row
+conn.execute("PRAGMA journal_mode=WAL")
+conn.execute("PRAGMA foreign_keys=ON")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE,
+    pw_hash TEXT NOT NULL,
+    created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS devices (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    host TEXT NOT NULL,
+    port INTEGER NOT NULL DEFAULT 22,
+    username TEXT NOT NULL,
+    password_enc TEXT NOT NULL,
+    root_username TEXT NOT NULL DEFAULT 'root',
+    root_password_enc TEXT NOT NULL,
+    host_key TEXT,
+    facts_json TEXT NOT NULL DEFAULT '{}',
+    last_seen REAL,
+    created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS actions (
+    id INTEGER PRIMARY KEY,
+    device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,
+    device_name TEXT NOT NULL,
+    username TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    command TEXT NOT NULL,
+    status TEXT NOT NULL,
+    exit_code INTEGER,
+    started REAL NOT NULL,
+    finished REAL
+);
+CREATE INDEX IF NOT EXISTS actions_device ON actions(device_id, id);
+CREATE INDEX IF NOT EXISTS actions_status ON actions(status);
+CREATE TABLE IF NOT EXISTS action_log (
+    id INTEGER PRIMARY KEY,
+    action_id INTEGER NOT NULL REFERENCES actions(id) ON DELETE CASCADE,
+    ts REAL NOT NULL,
+    stream TEXT NOT NULL,
+    data TEXT NOT NULL,
+    username TEXT
+);
+CREATE INDEX IF NOT EXISTS action_log_action ON action_log(action_id, id);
+"""
+
+
+def init():
+    conn.executescript(SCHEMA)
+
+
+def q(sql, *args):
+    return conn.execute(sql, args).fetchall()
+
+
+def q1(sql, *args):
+    return conn.execute(sql, args).fetchone()
+
+
+def x(sql, *args):
+    return conn.execute(sql, args).lastrowid

@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon, ts, field, modal %}
+{% block title %}Benutzer{% endblock %}
+{% block content %}
+<div class="flex flex-wrap items-end justify-between gap-4">
+  <div>
+    <h1 class="page-title">Benutzer</h1>
+    <p class="page-sub">Wer RootPulse bedienen darf. Alle Benutzer haben volle Rechte.</p>
+  </div>
+  <button type="button" class="btn btn-primary" data-open="user-new">{{ icon("plus") }} Benutzer anlegen</button>
+</div>
+
+<div class="mt-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+  {% for u in users %}
+  <div class="card flex items-center gap-4 p-5">
+    <span class="grid size-11 place-items-center rounded-full bg-gradient-to-br from-indigo-500/20 to-fuchsia-500/20 text-sm font-semibold uppercase text-indigo-600 dark:text-indigo-300">{{ u.username[:2] }}</span>
+    <div class="min-w-0 flex-1">
+      <div class="truncate font-medium">{{ u.username }}{% if u.id == user.id %} <span class="chip chip-sky ml-1">Du</span>{% endif %}</div>
+      <div class="text-xs text-zinc-500">seit {{ ts(u.created, "ago") }}</div>
+    </div>
+    <button type="button" class="btn-icon" data-open="pw-{{ u.id }}" title="Passwort ändern">{{ icon("key") }}</button>
+    {% if u.id != user.id %}
+    <form method="post" action="/users/{{ u.id }}/delete" data-confirm="Benutzer „{{ u.username }}“ wird gelöscht.">
+      <button class="btn-icon text-rose-500" title="Löschen">{{ icon("trash") }}</button>
+    </form>
+    {% endif %}
+  </div>
+  {% call modal("pw-%d"|format(u.id), "Passwort für " ~ u.username) %}
+    <form method="post" action="/users/{{ u.id }}/password" class="space-y-5">
+      {{ field("Neues Passwort", "password", type="password", required=True, attrs='minlength="8" autocomplete="new-password"') }}
+      <div class="flex justify-end gap-2">
+        <button type="button" class="btn btn-ghost" data-close>Abbrechen</button>
+        <button class="btn btn-primary">Speichern</button>
+      </div>
+    </form>
+  {% endcall %}
+  {% endfor %}
+</div>
+
+{% call modal("user-new", "Benutzer anlegen") %}
+  <form method="post" action="/users" class="space-y-5">
+    {{ field("Benutzername", "username", required=True, attrs='autocomplete="off"') }}
+    {{ field("Passwort", "password", type="password", required=True, attrs='minlength="8" autocomplete="new-password"') }}
+    <div class="flex justify-end gap-2">
+      <button type="button" class="btn btn-ghost" data-close>Abbrechen</button>
+      <button class="btn btn-primary">{{ icon("plus") }} Anlegen</button>
+    </div>
+  </form>
+{% endcall %}
+{% endblock %}
