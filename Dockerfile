@@ -7,7 +7,7 @@ WORKDIR /src
 RUN python -c "import os, urllib.request as u; \
 a = {'amd64': 'x64', 'arm64': 'arm64'}[os.environ.get('BUILDARCH') or 'amd64']; \
 u.urlretrieve(f'https://github.com/tailwindlabs/tailwindcss/releases/download/${TAILWIND_VERSION}/tailwindcss-linux-{a}', '/usr/local/bin/tailwindcss'); \
-u.urlretrieve('https://rsms.me/inter/font-files/InterVariable.woff2', '/src/InterVariable.woff2')" \
+import io, zipfile; z = zipfile.ZipFile(io.BytesIO(u.urlopen('https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip').read())); open('/src/InterVariable.woff2', 'wb').write(z.read('web/InterVariable.woff2'))" \
  && chmod +x /usr/local/bin/tailwindcss
 COPY app/templates app/templates
 COPY app/static app/static
