@@ -75,6 +75,13 @@ UI: http://server:8000 – Login `admin` / Passwort aus `.env`
 **`ROOTPULSE_SECRET` nicht verlieren/ändern** – damit sind die Geräte-Passwörter in der DB verschlüsselt.
 Hinter einem HTTPS-Reverse-Proxy `ROOTPULSE_HTTPS=1` setzen (Secure-Cookie). Daten liegen im Volume `rootpulse-data`.
 
+## Umzug nach cliworks-dev
+
+Das Projekt liegt jetzt unter `cliworks-dev/RootPulse`, das Image unter `ghcr.io/cliworks-dev/rootpulse`.
+Installationen ab v0.9.1 stellen beim nächsten Update per Knopfdruck selbst auf das neue Image um.
+Im Stack danach die `image:`-Zeile anpassen und `ROOTPULSE_GITHUB_TOKEN` auf ein Token mit Zugriff auf das neue
+Repo setzen, sonst holt ein späteres „Re-pull“ in Portainer wieder das alte Image.
+
 ## Updates
 
 - **Neue Version veröffentlichen:** `git tag v0.2.0 && git push origin v0.2.0` → GitHub Actions testet, baut das Image

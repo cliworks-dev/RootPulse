@@ -39,10 +39,11 @@ def container_config(old: dict, old_image_cfg: dict) -> dict:
     return cfg
 
 
-def main(cid: str) -> int:
+def main(cid: str, image: str | None = None) -> int:
+    """`image`: the image to switch to (differs from the current one when the project moved registries)."""
     c = httpx.Client(transport=httpx.HTTPTransport(uds=SOCK), base_url="http://docker", timeout=120)
     old = check(c.get(f"/containers/{cid}/json"), "Container lesen").json()
-    name, image = old["Name"].lstrip("/"), old["Config"]["Image"]
+    name, image = old["Name"].lstrip("/"), image or old["Config"]["Image"]
     new_image_id = check(c.get(f"/images/{image}/json"), "Neues Image lesen").json()["Id"]
     if new_image_id == old["Image"]:
         log(f"{image} ist unverändert – nichts zu tun.")
@@ -91,4 +92,4 @@ def main(cid: str) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1]))
+    sys.exit(main(*sys.argv[1:3]))

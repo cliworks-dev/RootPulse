@@ -14,6 +14,8 @@ import httpx
 
 VERSION = os.environ.get("ROOTPULSE_VERSION", "dev")
 REPO = os.environ.get("ROOTPULSE_REPO", "cliworks-dev/RootPulse")
+# The project moved accounts; installs still running the old image switch over on their next update.
+MOVED_IMAGES = {"ghcr.io/cliworks-dev/rootpulse": "ghcr.io/cliworks-dev/rootpulse"}
 GITHUB_API = "https://api.github.com"
 TOKEN = os.environ.get("ROOTPULSE_GITHUB_TOKEN", "")
 SOCK = "/var/run/docker.sock"
@@ -89,6 +91,13 @@ async def last_log() -> str | None:
         return None
 
 
+def split_image(image: str) -> tuple[str, str]:
+    repo, sep, tag = image.rpartition(":")
+    if not sep or "/" in tag:
+        return image, "latest"
+    return repo, tag
+
+
 async def apply():
     if not docker_available():
         raise UpdateError("Docker-Socket ist nicht in den Container gemountet.")
@@ -97,10 +106,9 @@ async def apply():
         if r.status_code != 200:
             raise UpdateError("Eigener Container nicht gefunden (hostname überschrieben?).")
         me = r.json()
-        image = me["Config"]["Image"]
-        repo, sep, tag = image.rpartition(":")
-        if not sep or "/" in tag:
-            repo, tag = image, "latest"
+        repo, tag = split_image(me["Config"]["Image"])
+        repo = MOVED_IMAGES.get(repo, repo)
+        image = f"{repo}:{tag}"
 
         headers = {}
         if TOKEN and image.startswith("ghcr.io/"):
@@ -112,7 +120,7 @@ async def apply():
 
         await c.delete(f"/containers/{HELPER}", params={"force": "true"})  # log of the previous run
         r = await c.post("/containers/create", params={"name": HELPER}, json={
-            "Image": image, "Cmd": ["python", "-m", "app.selfupdate", me["Id"]], "Tty": True,
+            "Image": image, "Cmd": ["python", "-m", "app.selfupdate", me["Id"], image], "Tty": True,
             "Labels": {"rootpulse.role": "updater"},
             "HostConfig": {"Binds": [f"{SOCK}:{SOCK}"]},
         })
