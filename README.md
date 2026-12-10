@@ -9,6 +9,14 @@ eigene Befehle als root ausführen. Alles läuft über SSH in einer PTY, je nach
 Jeder Befehl und jede Ausgabe landet im **Aktionslog**; stellt ein Gerät eine Rückfrage (z.B. dpkg-Conffile-Konflikt),
 wird die Aktion als **„Wartet auf Eingabe“** markiert und kann im Web-UI beantwortet werden.
 
+## Massenaktionen
+
+Dashboard → Schnellaktionen (Inventar aller Geräte, Updates überall, Sicherheits-Updates, Neustart wo nötig) oder
+*Geräte → Massenaktion*: beliebige Aktion auf *alle Geräte*, *mit Updates*, *mit Sicherheits-Updates*, *Neustart nötig*
+oder *Fehler beim letzten Lauf*. Alternativ Geräte per Checkbox auswählen. Geräte mit laufender Aktion werden
+übersprungen; höchstens `ROOTPULSE_PARALLEL` (Standard 10) SSH-Sitzungen laufen gleichzeitig, der Rest wartet in der
+Warteschlange. Jede Massenaktion hat eine Fortschrittsseite mit Live-Zählern und „Alle abbrechen“.
+
 ## Installation mit Portainer
 
 1. **GitHub-Token anlegen:** GitHub → Settings → Developer settings → Personal access tokens (classic) →

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_ui.html" import icon, pill, ts, device_form, modal %}
+{% from "_ui.html" import icon, pill, ts, device_form, modal, mass_action_form %}
 {% block title %}Geräte{% endblock %}
 {% block content %}
 <div class="flex flex-wrap items-end justify-between gap-4">
@@ -7,7 +7,10 @@
     <h1 class="page-title">Geräte</h1>
     <p class="page-sub">{{ devices|length }} Gerät(e) · alle Befehle laufen per SSH als root.</p>
   </div>
-  <button type="button" class="btn btn-primary" data-open="device-new">{{ icon("plus") }} Gerät hinzufügen</button>
+  <div class="flex flex-wrap gap-2">
+    {% if devices %}<button type="button" class="btn btn-ghost" data-open="mass-action">{{ icon("list") }} Massenaktion</button>{% endif %}
+    <button type="button" class="btn btn-primary" data-open="device-new">{{ icon("plus") }} Gerät hinzufügen</button>
+  </div>
 </div>
 
 <form method="post" action="/actions" id="bulk-form" class="mt-8">
@@ -84,4 +87,5 @@
 </form>
 
 {% call modal("device-new", "Neues Gerät") %}{{ device_form("/devices") }}{% endcall %}
+{% call modal("mass-action", "Massenaktion") %}{{ mass_action_form(targets, counts) }}{% endcall %}
 {% endblock %}

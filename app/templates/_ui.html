@@ -98,6 +98,42 @@
 </form>
 {%- endmacro %}
 
+{% macro mass_action_form(targets, counts, preset_target="all", preset_kind="inventory") -%}
+<form method="post" action="/actions" class="space-y-5" data-confirm="Die Massenaktion wird auf allen passenden Geräten gestartet.">
+  <div>
+    <div class="label">Aktion</div>
+    <div class="mt-2 grid gap-2 sm:grid-cols-2">
+      {% for kind, ic in [("inventory", "refresh"), ("update", "download"), ("upgrade", "upgrade"), ("reboot", "power"), ("custom", "terminal")] %}
+      <label class="choice">
+        <input type="radio" name="kind" value="{{ kind }}" class="sr-only" {{ "checked" if kind == preset_kind }}>
+        <span class="choice-icon">{{ icon(ic) }}</span><span class="text-sm font-medium">{{ KINDS[kind] }}</span>
+      </label>
+      {% endfor %}
+    </div>
+    <textarea name="command" rows="3" class="input mass-command mt-2 font-mono text-[13px]" placeholder="Befehl für „Eigener Befehl“, läuft als root"></textarea>
+  </div>
+  <div>
+    <div class="label">Auf welchen Geräten?</div>
+    <div class="mt-2 grid gap-2">
+      {% for key, t in targets.items() %}
+      <label class="choice justify-between {{ 'opacity-50' if not counts[key] }}">
+        <span class="flex items-center gap-3">
+          <input type="radio" name="target" value="{{ key }}" class="check" {{ "checked" if key == preset_target }} {{ "disabled" if not counts[key] }}>
+          <span class="text-sm">{{ t[0] }}</span>
+        </span>
+        <span class="tab-count">{{ counts[key] }}</span>
+      </label>
+      {% endfor %}
+    </div>
+    <p class="mt-2 text-xs text-zinc-500">Geräte mit bereits laufender Aktion werden übersprungen. Es laufen höchstens {{ PARALLEL }} SSH-Sitzungen gleichzeitig, der Rest wartet in der Warteschlange.</p>
+  </div>
+  <div class="flex justify-end gap-2">
+    <button type="button" class="btn btn-ghost" data-close>Abbrechen</button>
+    <button class="btn btn-primary">{{ icon("send", "size-3.5") }} Massenaktion starten</button>
+  </div>
+</form>
+{%- endmacro %}
+
 {% macro modal(id, title) -%}
 <dialog id="{{ id }}" class="modal">
   <div class="flex items-center justify-between border-b border-zinc-200 px-6 py-4 dark:border-white/10">

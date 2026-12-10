@@ -17,7 +17,7 @@ from . import crypto, db, jobs, updater
 
 BASE = Path(__file__).parent
 templates = Jinja2Templates(directory=BASE / "templates")
-templates.env.globals.update(STATUS=jobs.STATUS, KINDS=jobs.KIND_LABELS)
+templates.env.globals.update(STATUS=jobs.STATUS, KINDS=jobs.KIND_LABELS, PARALLEL=jobs.PARALLEL)
 
 
 def _bytes(n):
@@ -36,7 +36,7 @@ templates.env.filters["bytes"] = _bytes
 @asynccontextmanager
 async def lifespan(app):
     db.init()
-    db.x("UPDATE actions SET status='interrupted', finished=? WHERE status IN ('running','waiting_input')",
+    db.x(f"UPDATE actions SET status='interrupted', finished=? WHERE status IN {jobs.ACTIVE_SQL}",
          time.time())
     if not db.q1("SELECT 1 FROM users"):
         user = os.environ.get("ROOTPULSE_ADMIN_USER") or "admin"
@@ -107,12 +107,13 @@ def device_view(row, active: dict, last_status: dict) -> dict:
 
 def devices_view(where: str = "", *args) -> list[dict]:
     active = {}
-    for r in db.q("SELECT device_id, status FROM actions WHERE status IN ('running','waiting_input')"):
-        if active.get(r["device_id"]) != "waiting_input":
+    prio = {"waiting_input": 3, "running": 2, "queued": 1}
+    for r in db.q(f"SELECT device_id, status FROM actions WHERE status IN {jobs.ACTIVE_SQL}"):
+        if prio[r["status"]] > prio.get(active.get(r["device_id"]), 0):
             active[r["device_id"]] = r["status"]
     last = {r["device_id"]: r["status"] for r in db.q(
         "SELECT device_id, status FROM actions WHERE id IN "
-        "(SELECT MAX(id) FROM actions WHERE status NOT IN ('running','waiting_input') GROUP BY device_id)")}
+        f"(SELECT MAX(id) FROM actions WHERE status NOT IN {jobs.ACTIVE_SQL} GROUP BY device_id)")}
     return [device_view(r, active, last) for r in db.q(f"SELECT * FROM devices {where} ORDER BY name", *args)]
 
 
@@ -157,7 +158,8 @@ async def dashboard(request: Request, user=Depends(current_user)):
     attention = [d for d in devices if d["state"][1] in ("waiting", "failed")
                  or d["facts"].get("updates") or d["facts"].get("reboot_required")]
     recent = db.q("SELECT * FROM actions ORDER BY id DESC LIMIT 8")
-    return render(request, "dashboard.html", user, stats=stats, attention=attention, recent=recent)
+    return render(request, "dashboard.html", user, stats=stats, attention=attention, recent=recent,
+                  targets=TARGETS, counts=target_counts(devices))
 
 
 # ---------- devices ----------
@@ -179,7 +181,8 @@ def _device_fields(name, host, port, username, root_username, use_sudo, password
 
 @app.get("/devices")
 async def devices_page(request: Request, user=Depends(current_user)):
-    return render(request, "devices.html", user, devices=devices_view())
+    devices = devices_view()
+    return render(request, "devices.html", user, devices=devices, targets=TARGETS, counts=target_counts(devices))
 
 
 @app.post("/devices")
@@ -251,24 +254,64 @@ async def device_reset_hostkey(request: Request, did: int, user=Depends(current_
 
 # ---------- actions ----------
 
+# Targets for mass actions: label + predicate on a devices_view() entry.
+TARGETS = {
+    "all": ("Alle Geräte", lambda d: True),
+    "updates": ("Mit ausstehenden Updates", lambda d: (d["facts"].get("updates") or 0) > 0),
+    "security": ("Mit Sicherheits-Updates", lambda d: (d["facts"].get("security_updates") or 0) > 0),
+    "reboot": ("Neustart erforderlich", lambda d: bool(d["facts"].get("reboot_required"))),
+    "failed": ("Fehler beim letzten Lauf", lambda d: d["state"][1] == "failed"),
+}
+
+
+def target_counts(devices: list[dict]) -> dict:
+    return {key: sum(1 for d in devices if pred(d)) for key, (_, pred) in TARGETS.items()}
+
+
 @app.post("/actions")
-async def action_start(request: Request, user=Depends(current_user),
-                       device_ids: list[int] = Form([]), kind: str = Form(...), command: str = Form("")):
+async def action_start(request: Request, user=Depends(current_user), device_ids: list[int] = Form([]),
+                       target: str = Form(""), kind: str = Form(...), command: str = Form("")):
     ref = urlparse(request.headers.get("referer", "")).path or "/devices"
-    if kind not in jobs.COMMANDS or not device_ids or (kind == "custom" and not command.strip()):
-        flash(request, "Bitte Gerät(e) und Aktion wählen.", "error")
+    if target in TARGETS:
+        device_ids = [d["id"] for d in devices_view() if TARGETS[target][1](d)]
+    if kind not in jobs.COMMANDS or (kind == "custom" and not command.strip()):
+        flash(request, "Bitte eine Aktion wählen (bei „Eigener Befehl“ mit Befehl).", "error")
         return back(ref)
-    ids = [jobs.start(did, kind, command.strip(), user["username"]) for did in device_ids
-           if db.q1("SELECT 1 FROM devices WHERE id=?", did)]
-    if len(ids) == 1:
-        return back(f"/actions/{ids[0]}")
-    flash(request, f"{len(ids)} Aktionen gestartet: {jobs.KIND_LABELS[kind]}.")
-    return back("/actions")
+    existing = {r[0] for r in db.q("SELECT id FROM devices")}
+    device_ids = [d for d in dict.fromkeys(device_ids) if d in existing]
+    skipped = 0
+    if len(device_ids) > 1:  # mass action: don't stack a second action onto busy devices
+        busy = jobs.active_device_ids()
+        skipped = sum(1 for d in device_ids if d in busy)
+        device_ids = [d for d in device_ids if d not in busy]
+    if not device_ids:
+        flash(request, "Keine passenden Geräte" + (f" ({skipped} sind noch beschäftigt)." if skipped else "."), "error")
+        return back(ref)
+    if len(device_ids) == 1:
+        return back(f"/actions/{jobs.start(device_ids[0], kind, command.strip(), user['username'])}")
+    batch = secrets.token_hex(4)
+    for did in device_ids:
+        jobs.start(did, kind, command.strip(), user["username"], batch)
+    flash(request, f"{jobs.KIND_LABELS[kind]} auf {len(device_ids)} Geräten gestartet"
+          + (f", {skipped} beschäftigte Geräte übersprungen." if skipped else "."))
+    return back(f"/actions?batch={batch}")
+
+
+@app.post("/actions/batch/{batch}/cancel")
+async def batch_cancel(request: Request, batch: str, user=Depends(current_user)):
+    ids = [r[0] for r in db.q(f"SELECT id FROM actions WHERE batch_id=? AND status IN {jobs.ACTIVE_SQL}", batch)]
+    n = sum(jobs.cancel(aid, user["username"]) for aid in ids)
+    flash(request, f"{n} Aktion(en) abgebrochen.")
+    return back(f"/actions?batch={batch}")
 
 
 @app.get("/actions")
-async def actions_page(request: Request, user=Depends(current_user), device: int | None = None, status: str = ""):
+async def actions_page(request: Request, user=Depends(current_user), device: int | None = None, status: str = "",
+                       batch: str = ""):
     sql, args = "SELECT * FROM actions WHERE 1=1", []
+    if batch:
+        sql += " AND batch_id=?"
+        args.append(batch)
     if device:
         sql += " AND device_id=?"
         args.append(device)
@@ -277,7 +320,9 @@ async def actions_page(request: Request, user=Depends(current_user), device: int
         args.append(status)
     actions = db.q(sql + " ORDER BY id DESC LIMIT 300", *args)
     devices = db.q("SELECT id, name FROM devices ORDER BY name")
-    return render(request, "actions.html", user, actions=actions, devices=devices, f_device=device, f_status=status)
+    batch_state = {r["id"]: r["status"] for r in actions} if batch else None
+    return render(request, "actions.html", user, actions=actions, devices=devices, f_device=device, f_status=status,
+                  batch=batch, batch_state=batch_state)
 
 
 @app.get("/actions/{aid}")

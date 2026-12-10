@@ -12,6 +12,7 @@ services:
       ROOTPULSE_ADMIN_PASSWORD: ${ROOTPULSE_ADMIN_PASSWORD:-}
       ROOTPULSE_GITHUB_TOKEN: ${ROOTPULSE_GITHUB_TOKEN:-}
       ROOTPULSE_HTTPS: ${ROOTPULSE_HTTPS:-0}
+      ROOTPULSE_PARALLEL: ${ROOTPULSE_PARALLEL:-10}   # max. gleichzeitige SSH-Sitzungen
     volumes:
       - rootpulse-data:/data
       # Self-update from the UI. Grants the container control over the host's Docker (= root on the host).

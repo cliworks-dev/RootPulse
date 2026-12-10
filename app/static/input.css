@@ -112,6 +112,13 @@
   .tab.active { @apply bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-zinc-100; }
   .tab-count { @apply ml-1 rounded-md bg-zinc-500/15 px-1.5 text-xs tabular-nums; }
 
+  .choice {
+    @apply flex cursor-pointer items-center gap-3 rounded-xl border border-zinc-200 px-3 py-2.5 transition hover:border-indigo-500/40 has-[:checked]:border-indigo-500 has-[:checked]:bg-indigo-500/5 has-[:checked]:ring-2 has-[:checked]:ring-indigo-500/20 dark:border-white/10;
+  }
+  .choice-icon { @apply grid size-8 place-items-center rounded-lg bg-zinc-500/10; }
+  .mass-command { @apply hidden; }
+  form:has([name="kind"][value="custom"]:checked) .mass-command { @apply block; }
+
   .action-tile {
     @apply flex cursor-pointer items-center gap-3 rounded-2xl border border-zinc-200/80 bg-white/80 p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-indigo-500/40 hover:shadow-md active:scale-[.98] dark:border-white/[.06] dark:bg-zinc-900/60;
   }

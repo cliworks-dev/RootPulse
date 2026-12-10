@@ -1,6 +1,7 @@
 """Action execution, live event fan-out and the server action log."""
 import asyncio
 import json
+import os
 import time
 
 import asyncssh
@@ -18,13 +19,18 @@ COMMANDS = {
 KIND_LABELS = {k: v[0] for k, v in COMMANDS.items()}
 
 STATUS = {
+    "queued": ["In Warteschlange", "muted"],
     "running": ["Läuft", "running"],
     "waiting_input": ["Wartet auf Eingabe", "waiting"],
     "success": ["Erfolgreich", "success"],
     "failed": ["Fehlgeschlagen", "failed"],
     "interrupted": ["Unterbrochen", "muted"],
 }
-ACTIVE = ("running", "waiting_input")
+ACTIVE = ("queued", "running", "waiting_input")
+ACTIVE_SQL = "('queued','running','waiting_input')"
+# Max. parallel SSH sessions; further actions wait as "queued".
+PARALLEL = int(os.environ.get("ROOTPULSE_PARALLEL", "10"))
+_slots = asyncio.Semaphore(PARALLEL)
 
 running: dict[int, tuple[asyncio.Task, asyncio.Queue]] = {}
 clients: set["Client"] = set()
@@ -63,23 +69,28 @@ def set_status(action_id: int, status: str, exit_code: int | None = None):
     finished = None if status in ACTIVE else time.time()
     db.x("UPDATE actions SET status=?, exit_code=COALESCE(?, exit_code), finished=? WHERE id=?",
          status, exit_code, finished, action_id)
-    a = db.q1("SELECT device_id, device_name, kind FROM actions WHERE id=?", action_id)
+    a = db.q1("SELECT device_id, device_name, kind, batch_id FROM actions WHERE id=?", action_id)
     broadcast({"t": "status", "action_id": action_id, "status": status, "device_id": a["device_id"],
+               "batch": a["batch_id"],
                "device_name": a["device_name"], "kind": KIND_LABELS.get(a["kind"], a["kind"]),
                "waiting": waiting_count()})
 
 
-def start(device_id: int, kind: str, command: str | None, username: str) -> int:
+def start(device_id: int, kind: str, command: str | None, username: str, batch: str | None = None) -> int:
     dev = db.q1("SELECT * FROM devices WHERE id=?", device_id)
     if not dev:
         raise ValueError("Gerät nicht gefunden")
     command = COMMANDS[kind][1] or command
-    aid = db.x("INSERT INTO actions(device_id, device_name, username, kind, command, status, started) "
-               "VALUES (?,?,?,?,?, 'running', ?)", device_id, dev["name"], username, kind, command, time.time())
+    aid = db.x("INSERT INTO actions(device_id, device_name, username, kind, command, status, batch_id, started) "
+               "VALUES (?,?,?,?,?, 'queued', ?, ?)", device_id, dev["name"], username, kind, command, batch, time.time())
     queue: asyncio.Queue = asyncio.Queue()
     running[aid] = (asyncio.create_task(_run(aid, dict(dev), kind, command, queue)), queue)
-    set_status(aid, "running")
+    set_status(aid, "queued")
     return aid
+
+
+def active_device_ids() -> set[int]:
+    return {r[0] for r in db.q(f"SELECT DISTINCT device_id FROM actions WHERE status IN {ACTIVE_SQL}")}
 
 
 def send_input(action_id: int, text: str, username: str) -> bool:
@@ -114,9 +125,11 @@ async def _run(aid: int, dev: dict, kind: str, command: str, queue: asyncio.Queu
             "root_username": dev["root_username"], "use_sudo": bool(dev["use_sudo"]),
             "root_password": crypto.decrypt(dev["root_password_enc"]) if dev["root_password_enc"] else "",
         }
-        code, new_key = await ssh.run_as_root(
-            creds, command, emit,
-            lambda w: set_status(aid, "waiting_input" if w else "running"), queue)
+        async with _slots:
+            set_status(aid, "running")
+            code, new_key = await ssh.run_as_root(
+                creds, command, emit,
+                lambda w: set_status(aid, "waiting_input" if w else "running"), queue)
         if new_key:
             db.x("UPDATE devices SET host_key=? WHERE id=?", new_key, dev["id"])
             log(aid, "sys", f"Host-Key beim ersten Kontakt gespeichert: {new_key[:60]}…")

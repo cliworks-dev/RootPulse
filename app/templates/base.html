@@ -81,7 +81,7 @@
   </div>
 </dialog>
 
-<script>window.RP = {{ {"flashes": flashes, "status": STATUS, "action": (a.id if a is defined else 0), "loggedIn": user is not none}|tojson }};</script>
+<script>window.RP = {{ {"flashes": flashes, "status": STATUS, "action": (a.id if a is defined else 0), "batch": (batch_state if batch_state is defined else none), "loggedIn": user is not none}|tojson }};</script>
 <script src="/static/app.js" defer></script>
 </body>
 </html>

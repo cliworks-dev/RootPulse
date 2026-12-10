@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS actions (
     kind TEXT NOT NULL,
     command TEXT NOT NULL,
     status TEXT NOT NULL,
+    batch_id TEXT,
     exit_code INTEGER,
     started REAL NOT NULL,
     finished REAL
@@ -72,6 +73,9 @@ def init():
     # migrations for databases created by older versions
     if "use_sudo" not in {r["name"] for r in conn.execute("PRAGMA table_info(devices)")}:
         conn.execute("ALTER TABLE devices ADD COLUMN use_sudo INTEGER NOT NULL DEFAULT 0")
+    if "batch_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(actions)")}:
+        conn.execute("ALTER TABLE actions ADD COLUMN batch_id TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS actions_batch ON actions(batch_id)")
 
 
 def q(sql, *args):

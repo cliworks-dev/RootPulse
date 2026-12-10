@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_ui.html" import icon, pill, ts, action_row %}
+{% from "_ui.html" import icon, pill, ts, action_row, modal, mass_action_form %}
 {% block title %}Dashboard{% endblock %}
 {% block content %}
 <div class="flex flex-wrap items-end justify-between gap-4">
@@ -28,7 +28,27 @@
   {% endfor %}
 </div>
 
-<div class="mt-8 grid gap-6 xl:grid-cols-5">
+{% if stats.devices %}
+<section class="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+  {% for target, kind, ic, label, confirm in [
+      ("all", "inventory", "refresh", "Inventar aller Geräte aktualisieren", ""),
+      ("updates", "upgrade", "upgrade", "Updates überall installieren", "Auf allen Geräten mit ausstehenden Updates wird ein System-Upgrade gestartet."),
+      ("security", "upgrade", "shield", "Sicherheits-Updates installieren", "Auf allen Geräten mit Sicherheits-Updates wird ein System-Upgrade gestartet."),
+      ("reboot", "reboot", "power", "Neu starten, wo nötig", "Alle Geräte mit Neustartbedarf werden sofort neu gestartet.")] %}
+  <form method="post" action="/actions" {% if confirm %}data-confirm="{{ confirm }}"{% endif %}>
+    <input type="hidden" name="target" value="{{ target }}"><input type="hidden" name="kind" value="{{ kind }}">
+    <button class="action-tile w-full {{ 'pointer-events-none opacity-50' if not counts[target] }}" {{ "disabled" if not counts[target] }}>
+      <span class="action-tile-icon {{ 'text-rose-500' if kind == 'reboot' }}">{{ icon(ic) }}</span>
+      <span class="min-w-0 flex-1"><span class="block text-sm font-medium">{{ label }}</span><span class="block text-xs text-zinc-500">{{ counts[target] }} Gerät(e)</span></span>
+    </button>
+  </form>
+  {% endfor %}
+</section>
+<div class="mt-2 text-right"><button type="button" class="text-xs font-medium text-indigo-500 hover:underline" data-open="mass-action">Weitere Massenaktionen …</button></div>
+{% call modal("mass-action", "Massenaktion") %}{{ mass_action_form(targets, counts) }}{% endcall %}
+{% endif %}
+
+<div class="mt-6 grid gap-6 xl:grid-cols-5">
   <section class="card xl:col-span-2">
     <div class="card-head"><h2>Braucht Aufmerksamkeit</h2><span class="text-xs text-zinc-500">{{ attention|length }}</span></div>
     {% if attention %}

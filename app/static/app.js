@@ -113,6 +113,8 @@ function onStatus(ev) {
   $$(`[data-action-pill="${ev.action_id}"]`).forEach((el) => setPill(el, state));
   const devState = ev.status === "success" ? ["Erreichbar", "success"] : FINAL.includes(ev.status) ? ["Fehler", "failed"] : state;
   $$(`[data-device-pill="${ev.device_id}"]`).forEach((el) => setPill(el, devState));
+  if (RP.batch && ev.action_id in RP.batch) { RP.batch[ev.action_id] = ev.status; renderBatch(); return; }
+  if (ev.batch && ev.status !== "waiting_input") return; // no toast storm for mass actions
   if (ev.action_id === RP.action) { setActionState(ev.status); return; }
   const href = `/actions/${ev.action_id}`;
   if (ev.status === "waiting_input") toast(`${ev.device_name}: ${ev.kind} wartet auf Eingabe`, "waiting", href);
@@ -277,3 +279,22 @@ $$("[data-tabs]").forEach((box) => {
   }));
   filter.addEventListener("input", apply);
 });
+
+/* ---------- mass action progress ---------- */
+function renderBatch() {
+  const states = Object.values(RP.batch);
+  const count = (s) => states.filter((x) => x === s).length;
+  $$("[data-batch-count]").forEach((el) => {
+    const n = count(el.dataset.batchCount);
+    el.lastElementChild.textContent = n;
+    el.classList.toggle("hidden", !n);
+  });
+  const done = states.filter((s) => FINAL.includes(s)).length;
+  $("#batch-done").textContent = done;
+  $$("[data-bar]").forEach((el) => {
+    const n = el.dataset.bar === "failed" ? count("failed") + count("interrupted") : count("success");
+    el.style.width = `${(100 * n) / (states.length || 1)}%`;
+  });
+  $("#batch-cancel").classList.toggle("hidden", done === states.length);
+}
+if (RP.batch) renderBatch();
