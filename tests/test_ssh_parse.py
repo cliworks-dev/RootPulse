@@ -122,6 +122,15 @@ def test_inventory_parse_dnf():
     assert offline["updates"] is None and offline["upgradable"] == []
 
 
+def test_vercmp():
+    lt = lambda a, b: inventory.vercmp(a, b) < 0 and inventory.vercmp(b, a) > 0  # noqa: E731
+    assert lt("1.0~rc1", "1.0") and lt("1.0", "1.0-1") and lt("1.9", "1.10") and lt("1:9.9", "2:1.0")
+    assert lt("1.0", "1.0a") and lt("1.0a", "1.0.1") and lt("3.0.11-1~deb12u1", "3.0.11-1~deb12u2")
+    assert lt("3.0.7-27.el9", "3.0.13") and lt("3.0.11-1~deb12u2", "3.0.13") and lt("3.0.13", "3.0.13-1")
+    assert lt("5.14.0-427.13.1.el9_4", "5.14.0-427.16.1.el9_4") and lt("2.36-9+deb12u4", "2.36-9+deb12u10")
+    assert inventory.vercmp("1.02", "1.2") == 0 and inventory.vercmp("0:1.0", "1.0") == 0
+
+
 def test_update_available():
     updater.latest.clear()
     assert not updater.update_available()

@@ -42,6 +42,13 @@ verpasste Termine (RootPulse war aus) nicht nachgeholt. Zeitzone über `ROOTPULS
   haben bei gleichem Namen Vorrang; mindestens ein lokaler Administrator bleibt immer erhalten.
 - Beim Update von einer älteren Version werden alle bestehenden Benutzer Administratoren.
 
+## Paketsuche
+
+Unter *Pakete* durchsucht RootPulse die installierten Pakete aller Geräte (Stand: letztes Inventar), optional mit
+Versionsfilter – z.B. `openssl` mit Version `<` `3.0.13`, um nach einer Sicherheitsmeldung alle betroffenen Geräte zu
+finden. Verfügbare Updates werden direkt angezeigt (rot = Sicherheitsupdate). Ohne Epoche eingegebene Versionen werden
+ohne Epoche verglichen. Jeder sieht nur Geräte, für die er Rechte hat.
+
 ## Backup & Wiederherstellung
 
 Unter *Backup* (Recht „Backups herunterladen und wiederherstellen“) lädt RootPulse die komplette Datenbank als

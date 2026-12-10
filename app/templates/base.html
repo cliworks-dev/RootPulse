@@ -25,6 +25,7 @@
     {% set admin_href = "/users" if has("users.manage") else "/ldap" %}
     {% for href, label, ic, show in [
         ("/", "Dashboard", "dashboard", true), ("/devices", "Geräte", "server", true),
+        ("/packages", "Pakete", "package", true),
         ("/groups", "Gerätegruppen", "layers", has("groups.manage")), ("/schedules", "Zeitpläne", "clock", has("schedules.manage")),
         ("/actions", "Aktionslog", "list", true),
         (admin_href, "Benutzer & Rechte", "users", has("users.manage") or has("ldap.manage")),

@@ -63,6 +63,43 @@ def _rpm_updates(lines, installed) -> list | None:
     return updates
 
 
+def _order(s: str, i: int) -> int:
+    if i >= len(s) or s[i].isdigit():
+        return 0
+    return -1 if s[i] == "~" else ord(s[i]) if s[i].isalpha() else ord(s[i]) + 256
+
+
+def vercmp(a: str, b: str) -> int:
+    """dpkg version ordering (epoch, then digit/non-digit runs, '~' sorts first). Returns <0, 0 or >0.
+    ponytail: rpm uses rpmvercmp, which differs only in rare corner cases (e.g. '^', letter vs. digit runs)."""
+    ea, _, a = a.rpartition(":")
+    eb, _, b = b.rpartition(":")
+    if ea != eb:
+        return int(ea or 0) - int(eb or 0)
+    i = j = 0
+    while i < len(a) or j < len(b):
+        while (i < len(a) and not a[i].isdigit()) or (j < len(b) and not b[j].isdigit()):
+            d = _order(a, i) - _order(b, j)
+            if d:
+                return d
+            i, j = i + 1, j + 1
+        while i < len(a) and a[i] == "0":
+            i += 1
+        while j < len(b) and b[j] == "0":
+            j += 1
+        first = 0
+        while i < len(a) and j < len(b) and a[i].isdigit() and b[j].isdigit():
+            first = first or ord(a[i]) - ord(b[j])
+            i, j = i + 1, j + 1
+        if i < len(a) and a[i].isdigit():
+            return 1
+        if j < len(b) and b[j].isdigit():
+            return -1
+        if first:
+            return first
+    return 0
+
+
 def _int(lines, idx=0):
     try:
         return int(lines[0].split()[idx])

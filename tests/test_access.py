@@ -194,6 +194,36 @@ def test_scheduler_cron():
     assert sch.form_values("0 22 * * 1,5") == {"mode": "weekly", "time": "22:00", "days": {1, 5}}
 
 
+def test_package_search():
+    from fastapi.testclient import TestClient
+    from app import main
+    new = lambda name: db.x("INSERT INTO devices(name, host, username, password_enc, root_username, root_password_enc, "  # noqa: E731
+                            "created) VALUES (?, 'h', '', '', 'root', '', 0)", name)
+    deb, rhel, hidden = new("pk-deb"), new("pk-rhel"), new("pk-hidden")
+    for did, ver in ((deb, "3.0.11-1~deb12u2"), (rhel, "1:3.0.7-27.el9"), (hidden, "1.1.1n-0")):
+        db.x("INSERT INTO device_packages(device_id, name, version, arch) VALUES (?, 'openssl', ?, 'x86_64')", did, ver)
+    db.x("INSERT INTO device_packages(device_id, name, version, arch) VALUES (?, 'libssl_x', '1', 'x86_64')", deb)
+    db.x("UPDATE devices SET facts_json=? WHERE id=?", json.dumps({"upgradable": [
+        {"name": "openssl", "from": "3.0.11-1~deb12u2", "to": "3.0.15-1~deb12u1", "source": "s", "security": True}]}), deb)
+    g = db.x("INSERT INTO device_groups(name) VALUES ('pk')")
+    for did in (deb, rhel):
+        db.x("INSERT INTO device_group_members(group_id, device_id) VALUES (?,?)", g, did)
+    role = db.x("INSERT INTO roles(name, permissions, all_devices) VALUES ('pk-viewer', ?, 0)", json.dumps(["device.view"]))
+    db.x("INSERT INTO role_device_groups(role_id, group_id) VALUES (?,?)", role, g)
+    uid = db.x("INSERT INTO users(username, pw_hash, created) VALUES ('pk', ?, 0)", crypto.hash_pw("pk-password"))
+    db.x("INSERT INTO user_roles(user_id, role_id) VALUES (?,?)", uid, role)
+    with TestClient(main.app) as c:
+        assert c.post("/login", data={"username": "pk", "password": "pk-password"}).url.path == "/"
+        page = c.get("/packages", params={"q": "openssl"}).text
+        assert "pk-deb" in page and "pk-rhel" in page and "pk-hidden" not in page, "device scope must apply"
+        assert "3.0.15-1~deb12u1" in page and "chip-rose" in page
+        vuln = c.get("/packages", params={"q": "openssl", "op": "lt", "ver": "3.0.13"}).text
+        assert "pk-deb" in vuln and "pk-rhel" in vuln  # epoch ignored when the query has none
+        assert "pk-rhel" not in c.get("/packages", params={"q": "openssl", "op": "lt", "ver": "0:3.0.0"}).text
+        assert "libssl_x" in c.get("/packages", params={"q": "ssl_"}).text
+        assert "libssl_x" not in c.get("/packages", params={"q": "l_x%"}).text  # % is literal, not a wildcard
+
+
 def test_backup_restore():
     import sqlite3
     from cryptography.fernet import Fernet

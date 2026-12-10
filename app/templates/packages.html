@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon with context %}
+{% block title %}Pakete{% endblock %}
+{% block content %}
+<div>
+  <h1 class="page-title">Pakete</h1>
+  <p class="page-sub">Installierte Pakete auf allen Geräten durchsuchen – z.B. welche Geräte eine verwundbare Version haben. Stand: letztes Inventar je Gerät.</p>
+</div>
+
+<form method="get" class="card mt-8 flex flex-wrap items-end gap-3 p-5">
+  <label class="block min-w-48 flex-1">
+    <span class="label">Paketname enthält</span>
+    <input type="search" name="q" value="{{ q }}" class="input mt-1.5" placeholder="z.B. openssl" autofocus required>
+  </label>
+  <label class="block">
+    <span class="label">Version</span>
+    <select name="op" class="input mt-1.5 w-auto">
+      <option value="">beliebig</option>
+      {% for key, o in ops.items() %}<option value="{{ key }}" {{ "selected" if op == key }}>{{ o[0] }}</option>{% endfor %}
+    </select>
+  </label>
+  <label class="block">
+    <span class="label">&nbsp;</span>
+    <input name="ver" value="{{ ver }}" class="input mt-1.5 w-40 font-mono" placeholder="z.B. 3.0.13">
+  </label>
+  <button class="btn btn-primary">{{ icon("package") }} Suchen</button>
+</form>
+
+{% if q %}
+<p class="mt-6 text-sm text-zinc-500">
+  {{ groups|length }} Paket{{ "e" if groups|length != 1 }} auf {{ devices }} Gerät{{ "en" if devices != 1 }}
+  {% if op in ops and ver %} · Version {{ ops[op][0] }} <span class="font-mono">{{ ver }}</span>{% endif %}
+  {% if truncated %} · <span class="text-amber-600">nur die ersten 5000 Treffer – Suche genauer eingrenzen</span>{% endif %}
+</p>
+{% for name, rows in groups %}
+<section class="card mt-4">
+  <div class="card-head">
+    <h2 class="flex items-center gap-2 font-mono">{{ icon("package") }} {{ name }}</h2>
+    <span class="text-xs text-zinc-500">{{ rows|length }} Gerät{{ "e" if rows|length != 1 }}</span>
+  </div>
+  <table class="table">
+    <thead><tr><th>Gerät</th><th>Version</th><th>Arch</th><th>Update</th></tr></thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td><a href="/devices/{{ r.device_id }}" class="font-medium hover:underline">{{ r.device }}</a></td>
+        <td class="font-mono text-xs">{{ r.version }}</td>
+        <td class="text-xs text-zinc-500">{{ r.arch }}</td>
+        <td>{% if r.pending %}<span class="chip {{ 'chip-rose' if r.pending.security else 'chip-sky' }} font-mono" title="{{ 'Sicherheitsupdate' if r.pending.security else 'Update verfügbar' }}">→ {{ r.pending.to }}</span>{% else %}<span class="text-xs text-zinc-400">–</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% else %}
+<div class="empty mt-6">{{ icon("check", "size-6 text-emerald-500") }}<p>Kein Gerät hat ein passendes Paket.</p></div>
+{% endfor %}
+{% endif %}
+{% endblock %}

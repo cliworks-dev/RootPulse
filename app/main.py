@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import crypto, db, jobs, ldap_auth, rbac, scheduler, trust, updater
+from . import crypto, db, inventory, jobs, ldap_auth, rbac, scheduler, trust, updater
 
 BASE = Path(__file__).parent
 templates = Jinja2Templates(directory=BASE / "templates")
@@ -302,6 +302,37 @@ async def device_create(request: Request, user=Depends(require("device.create"))
     aid = jobs.start(did, "inventory", None, user["username"])
     flash(request, f"Gerät „{fields[0]}“ angelegt – Verbindung wird getestet.")
     return back(f"/actions/{aid}")
+
+
+VERSION_OPS = {"lt": ("<", lambda c: c < 0), "le": ("≤", lambda c: c <= 0), "eq": ("=", lambda c: c == 0),
+               "ge": ("≥", lambda c: c >= 0), "gt": (">", lambda c: c > 0)}
+
+
+@app.get("/packages")
+async def packages_page(request: Request, user=Depends(current_user), q: str = "", op: str = "", ver: str = ""):
+    """Search the stored package lists of all visible devices, optionally filtered by version."""
+    q, ver = q.strip(), ver.strip()
+    groups: dict[str, list] = {}
+    truncated = False
+    if q:
+        cond, args = user["acc"].sql_filter("device.view", "p.device_id")
+        like = "%" + q.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+        rows = db.q(f"SELECT p.name, p.version, p.arch, d.id AS device_id, d.name AS device, d.facts_json "
+                    f"FROM device_packages p JOIN devices d ON d.id = p.device_id "
+                    f"WHERE {cond} AND p.name LIKE ? ESCAPE '!' ORDER BY p.name, d.name LIMIT 5001", *args, like)
+        truncated = len(rows) > 5000
+        test = VERSION_OPS[op][1] if op in VERSION_OPS and ver else None
+        updates: dict[int, dict] = {}
+        for r in rows[:5000]:
+            # a version typed without epoch ("3.0.13") is compared against the package version without its epoch
+            if test and not test(inventory.vercmp(r["version"] if ":" in ver else r["version"].split(":", 1)[-1], ver)):
+                continue
+            if r["device_id"] not in updates:
+                updates[r["device_id"]] = {u["name"]: u for u in json.loads(r["facts_json"] or "{}").get("upgradable", [])}
+            groups.setdefault(r["name"], []).append({**dict(r), "pending": updates[r["device_id"]].get(r["name"])})
+    ordered = sorted(groups.items(), key=lambda g: (g[0] != q, g[0]))
+    return render(request, "packages.html", user, q=q, op=op, ver=ver, ops=VERSION_OPS, groups=ordered,
+                  devices=len({r["device_id"] for _, rs in ordered for r in rs}), truncated=truncated)
 
 
 @app.get("/devices/{did}")
