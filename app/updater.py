@@ -1,8 +1,10 @@
-"""Self-update: check GitHub releases, then let a helper container `docker compose pull && up -d` this service."""
+"""Self-update: check GitHub releases, pull the new image, then let a helper container
+started from that image swap this container (see selfupdate.py)."""
 import asyncio
+import base64
+import json
 import os
 import re
-import shlex
 import socket
 import time
 
@@ -12,8 +14,8 @@ VERSION = os.environ.get("ROOTPULSE_VERSION", "dev")
 REPO = os.environ.get("ROOTPULSE_REPO", "cliworks-dev/RootPulse")
 TOKEN = os.environ.get("ROOTPULSE_GITHUB_TOKEN", "")
 SOCK = "/var/run/docker.sock"
+GITHUB_USER = os.environ.get("ROOTPULSE_GITHUB_USER") or REPO.split("/")[0]
 HELPER = "rootpulse-updater"
-HELPER_IMAGE = ("docker", "cli")
 
 latest: dict = {}  # tag, notes, url, published, checked | error, checked
 
@@ -84,30 +86,25 @@ async def apply():
         r = await c.get(f"/containers/{socket.gethostname()}/json")
         if r.status_code != 200:
             raise UpdateError("Eigener Container nicht gefunden (hostname überschrieben?).")
-        labels = r.json()["Config"]["Labels"] or {}
-        keys = ["project", "project.working_dir", "project.config_files", "service"]
-        if any(f"com.docker.compose.{k}" not in labels for k in keys):
-            raise UpdateError("RootPulse wurde nicht mit docker compose gestartet.")
-        project, workdir, files, service = (labels[f"com.docker.compose.{k}"] for k in keys)
+        me = r.json()
+        image = me["Config"]["Image"]
+        repo, sep, tag = image.rpartition(":")
+        if not sep or "/" in tag:
+            repo, tag = image, "latest"
 
-        r = await c.post("/images/create", params={"fromImage": HELPER_IMAGE[0], "tag": HELPER_IMAGE[1]})
+        headers = {}
+        if TOKEN and image.startswith("ghcr.io/"):
+            auth = {"username": GITHUB_USER, "password": TOKEN, "serveraddress": "ghcr.io"}
+            headers["X-Registry-Auth"] = base64.urlsafe_b64encode(json.dumps(auth).encode()).decode()
+        r = await c.post("/images/create", params={"fromImage": repo, "tag": tag}, headers=headers)
         if r.status_code != 200 or '"error"' in r.text:
-            raise UpdateError(f"Helfer-Image konnte nicht geladen werden: {r.text[-300:]}")
-        await c.delete(f"/containers/{HELPER}", params={"force": "true"})  # log of the previous run
+            raise UpdateError(f"Neues Image konnte nicht geladen werden: {r.text[-300:]}")
 
-        compose = f"docker compose -p {shlex.quote(project)} " + " ".join(
-            f"-f {shlex.quote(f)}" for f in files.split(","))
-        script = (
-            'set -e; echo "== Update gestartet: $(date)"; '
-            'if [ -n "$GH_TOKEN" ]; then echo "$GH_TOKEN" | docker login ghcr.io -u rootpulse --password-stdin; fi; '
-            f"{compose} pull {shlex.quote(service)}; "
-            f"{compose} up -d {shlex.quote(service)}; "
-            'echo "== Fertig: $(date)"'
-        )
+        await c.delete(f"/containers/{HELPER}", params={"force": "true"})  # log of the previous run
         r = await c.post("/containers/create", params={"name": HELPER}, json={
-            "Image": ":".join(HELPER_IMAGE), "Cmd": ["sh", "-c", script], "Tty": True,
-            "WorkingDir": workdir, "Env": [f"GH_TOKEN={TOKEN}"],
-            "HostConfig": {"Binds": [f"{SOCK}:{SOCK}", f"{workdir}:{workdir}"]},
+            "Image": image, "Cmd": ["python", "-m", "app.selfupdate", me["Id"]], "Tty": True,
+            "Labels": {"rootpulse.role": "updater"},
+            "HostConfig": {"Binds": [f"{SOCK}:{SOCK}"]},
         })
         if r.status_code != 201:
             raise UpdateError(f"Helfer-Container konnte nicht erstellt werden: {r.text[-300:]}")

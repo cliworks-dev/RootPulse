@@ -4,7 +4,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import inventory  # noqa: E402
-from app import updater  # noqa: E402
+from app import selfupdate, updater  # noqa: E402
 from app.ssh import is_waiting, mask, split_marker  # noqa: E402
 
 
@@ -61,6 +61,19 @@ def test_update_available():
     assert not updater.update_available()
     updater.VERSION = "dev"
     assert updater.update_available()
+
+
+def test_selfupdate_config_drops_old_image_defaults():
+    old_image = {"Env": ["PATH=/usr/bin", "ROOTPULSE_VERSION=v0.1.0"], "Cmd": ["uvicorn"],
+                 "Labels": {"org.opencontainers.image.version": "0.1.0"}}
+    old = {"Id": "abcdef1234567890", "HostConfig": {"Binds": ["x:/data"]}, "Config": {
+        "Hostname": "abcdef123456", "Image": "img", "Cmd": ["uvicorn"],
+        "Env": ["PATH=/usr/bin", "ROOTPULSE_VERSION=v0.1.0", "ROOTPULSE_SECRET=s"],
+        "Labels": {"org.opencontainers.image.version": "0.1.0", "com.docker.compose.project": "rp"}}}
+    cfg = selfupdate.container_config(old, old_image)
+    assert cfg["Env"] == ["ROOTPULSE_SECRET=s"]
+    assert cfg["Labels"] == {"com.docker.compose.project": "rp"}
+    assert "Cmd" not in cfg and "Hostname" not in cfg and cfg["HostConfig"] == {"Binds": ["x:/data"]}
 
 
 if __name__ == "__main__":

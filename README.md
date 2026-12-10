@@ -5,13 +5,28 @@ eigene Befehle als root ausführen. Alles läuft über SSH (Login als normaler U
 Jeder Befehl und jede Ausgabe landet im **Aktionslog**; stellt ein Gerät eine Rückfrage (z.B. dpkg-Conffile-Konflikt),
 wird die Aktion als **„Wartet auf Eingabe“** markiert und kann im Web-UI beantwortet werden.
 
-## Installation auf dem Server
+## Installation mit Portainer
 
-Auf dem Server werden nur `docker-compose.yml` und eine `.env` gebraucht:
+1. **GitHub-Token anlegen:** GitHub → Settings → Developer settings → Personal access tokens (classic) →
+   Scopes `repo` + `read:packages`.
+2. **Registry in Portainer:** *Registries → Add registry → Custom registry*: Name `GHCR`, URL `ghcr.io`,
+   Authentication an, Username `cliworks-dev`, Passwort = Token.
+3. **Stack anlegen:** *Stacks → Add stack → Web editor*, Name `rootpulse`, Inhalt von
+   [`docker-compose.yml`](docker-compose.yml) einfügen.
+4. **Environment variables** im selben Formular:
+
+   | Name | Wert |
+   |---|---|
+   | `ROOTPULSE_SECRET` | zufällig, mind. 32 Zeichen (`openssl rand -hex 32`) – **nie ändern** |
+   | `ROOTPULSE_ADMIN_PASSWORD` | Passwort für den ersten Login als `admin` |
+   | `ROOTPULSE_GITHUB_TOKEN` | Token aus Schritt 1 (für Update-Check und Image-Pull) |
+
+5. *Deploy the stack* → UI unter `http://<host>:8000`.
+
+## Installation ohne Portainer
 
 ```bash
-mkdir rootpulse && cd rootpulse
-curl -fsSL -H "Authorization: Bearer <TOKEN>"   https://raw.githubusercontent.com/cliworks-dev/RootPulse/main/docker-compose.yml -o docker-compose.yml
+mkdir rootpulse && cd rootpulse   # docker-compose.yml hineinkopieren
 cat > .env <<EOT
 ROOTPULSE_SECRET=$(openssl rand -hex 32)
 ROOTPULSE_ADMIN_PASSWORD=bitte-aendern
@@ -20,9 +35,6 @@ EOT
 echo "<TOKEN>" | docker login ghcr.io -u cliworks-dev --password-stdin
 docker compose up -d
 ```
-
-`<TOKEN>` = GitHub **Personal Access Token (classic)** mit den Scopes `repo` und `read:packages`
-(das Repo ist privat; RootPulse braucht ihn für den Release-Check und den Image-Pull).
 
 UI: http://server:8000 – Login `admin` / Passwort aus `.env`
 (ohne `ROOTPULSE_ADMIN_PASSWORD` wird beim ersten Start ein Passwort erzeugt und ins Container-Log geschrieben).
@@ -35,11 +47,13 @@ Hinter einem HTTPS-Reverse-Proxy `ROOTPULSE_HTTPS=1` setzen (Secure-Cookie). Dat
 - **Neue Version veröffentlichen:** `git tag v0.2.0 && git push origin v0.2.0` → GitHub Actions testet, baut das Image
   (`ghcr.io/cliworks-dev/rootpulse:0.2.0` + `:latest`, amd64/arm64) und legt ein Release mit Changelog an.
 - **Auf dem Server einspielen:** UI → *System* → „Jetzt aktualisieren“. RootPulse prüft alle 6 h (oder per Knopf) auf neue
-  Releases. Beim Update startet ein kurzer Helfer-Container (`docker:cli`), der `docker compose pull && up -d` für den
-  RootPulse-Service ausführt; Daten bleiben im Volume. Das Protokoll des letzten Updates steht auf der System-Seite.
-  Updates sind gesperrt, solange Aktionen auf Geräten laufen.
+  Releases. Beim Update lädt RootPulse das neue Image und startet daraus einen kurzen Helfer-Container
+  (`rootpulse-updater`), der den RootPulse-Container mit identischer Konfiguration (Ports, Volumes, Env, Netzwerke,
+  Labels) neu erstellt. Startet die neue Version nicht, wird automatisch auf die alte zurückgerollt.
+  Funktioniert mit Portainer-Stacks, docker compose und `docker run`. Daten bleiben im Volume; das Protokoll
+  des letzten Updates steht auf der System-Seite. Updates sind gesperrt, solange Aktionen auf Geräten laufen.
 - **Achtung:** Dafür ist `/var/run/docker.sock` in den Container gemountet – das entspricht Root-Rechten auf dem Docker-Host.
-  Wer das nicht will, entfernt die Zeile in `docker-compose.yml` und aktualisiert manuell per `docker compose pull && docker compose up -d`.
+  Wer das nicht will, entfernt die Zeile und aktualisiert manuell (Portainer: Stack → *Update the stack* mit „Re-pull image“).
 
 ## Entwicklung
 

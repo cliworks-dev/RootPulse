@@ -1,15 +1,17 @@
-# Production: only this file + .env are needed on the server.
+# RootPulse – production stack.
+# Works as-is in the Portainer web editor (Stacks → Add stack → Web editor) or with `docker compose up -d`.
+# Set the variables in Portainer under "Environment variables" (or in a .env file next to this one).
 services:
   rootpulse:
     image: ghcr.io/cliworks-dev/rootpulse:latest
     ports:
       - "8000:8000"
     environment:
-      ROOTPULSE_SECRET: ${ROOTPULSE_SECRET:?ROOTPULSE_SECRET in .env setzen (z.B. openssl rand -hex 32)}
+      ROOTPULSE_SECRET: ${ROOTPULSE_SECRET:?ROOTPULSE_SECRET setzen (z.B. openssl rand -hex 32)}
       ROOTPULSE_ADMIN_USER: ${ROOTPULSE_ADMIN_USER:-admin}
       ROOTPULSE_ADMIN_PASSWORD: ${ROOTPULSE_ADMIN_PASSWORD:-}
-      ROOTPULSE_HTTPS: ${ROOTPULSE_HTTPS:-0}
       ROOTPULSE_GITHUB_TOKEN: ${ROOTPULSE_GITHUB_TOKEN:-}
+      ROOTPULSE_HTTPS: ${ROOTPULSE_HTTPS:-0}
     volumes:
       - rootpulse-data:/data
       # Self-update from the UI. Grants the container control over the host's Docker (= root on the host).
