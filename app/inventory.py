@@ -16,7 +16,7 @@ awk -F: '$3==0 || ($3>=1000 && $3!=65534) {print $1":"$3":"$6":"$7}' /etc/passwd
   asu "$u" cat "$h/.ssh/authorized_keys" 2>/dev/null | grep -v '^[[:space:]]*\(#\|$\)' | sed 's/^/k\t/'
 done"""
 
-SCRIPT = r"""
+SCRIPT = (r"""
 echo "==os=="; cat /etc/os-release 2>/dev/null
 echo "==kernel=="; uname -r
 echo "==kernel_latest=="; ls /boot/vmlinuz-* 2>/dev/null | sed 's#.*/vmlinuz-##' | sort -V | tail -1
@@ -48,7 +48,7 @@ echo "==rpm_reboot=="; dnf -q needs-restarting -r 2>/dev/null
 echo "==rpm_services=="; dnf -q needs-restarting -s 2>/dev/null
 fi
 true
-""".strip()
+""").strip()
 
 # Inst libssl3 [3.0.11-1~deb12u1] (3.0.11-1~deb12u2 Debian-Security:12/stable-security [amd64])
 _INST_RE = re.compile(r"^Inst (\S+) (?:\[(\S+)\] )?\((\S+) (.*?)(?: \[[^\]]*\])?\)")

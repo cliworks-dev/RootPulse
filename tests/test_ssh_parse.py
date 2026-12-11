@@ -238,6 +238,13 @@ def test_accounts():
     assert [a["name"] for a in inventory.account_state(out)] == ["alice"]
     assert inventory.account_state("nothing") is None
 
+def test_inventory_script_syntax():
+    # .strip() once ate the newline after ACCOUNTS ("doneif ..."); let bash parse the whole script
+    import os, shutil, subprocess
+    assert "\ndone\nif " in inventory.SCRIPT
+    if os.name == "posix" and shutil.which("bash"):
+        subprocess.run(["bash", "-n"], input=inventory.SCRIPT, text=True, check=True)
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
