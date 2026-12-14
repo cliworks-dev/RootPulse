@@ -222,6 +222,13 @@ def test_package_search():
         assert "pk-rhel" not in c.get("/packages", params={"q": "openssl", "op": "lt", "ver": "0:3.0.0"}).text
         assert "libssl_x" in c.get("/packages", params={"q": "ssl_"}).text
         assert "libssl_x" not in c.get("/packages", params={"q": "l_x%"}).text  # % is literal, not a wildcard
+        db.x("UPDATE devices SET facts_json=? WHERE id=?", json.dumps({"upgradable": [
+            {"name": "bashx", "from": "5.1", "to": "5.2", "source": "s", "security": False}]}), rhel)
+        db.x("UPDATE devices SET facts_json=? WHERE id=?", json.dumps({"upgradable": [
+            {"name": "zlibx", "from": "1", "to": "2", "source": "s", "security": True}]}), hidden)
+        sec = c.get("/packages", params={"pending": "security"}).text
+        assert "3.0.15-1~deb12u1" in sec and "bashx" not in sec and "zlibx" not in sec, "security only, device scope"
+        assert "bashx" in c.get("/packages", params={"pending": "all"}).text
 
 
 def test_templates_and_services():

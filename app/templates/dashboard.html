@@ -14,8 +14,8 @@
   {% set kpis = [
     ("Geräte", stats.devices, "server", "from-indigo-500 to-violet-500", "/devices"),
     ("Erreichbar (24 h)", stats.reachable ~ " / " ~ stats.devices, "pulse", "from-emerald-500 to-teal-500", "/devices"),
-    ("Ausstehende Updates", stats.updates, "package", "from-sky-500 to-cyan-500", "/devices"),
-    ("Sicherheits-Updates", stats.security, "shield", "from-rose-500 to-orange-500", "/devices"),
+    ("Ausstehende Updates", stats.updates, "package", "from-sky-500 to-cyan-500", "/packages?pending=all"),
+    ("Sicherheits-Updates", stats.security, "shield", "from-rose-500 to-orange-500", "/packages?pending=security"),
     ("Neustart nötig", stats.reboot, "power", "from-amber-500 to-yellow-500", "/devices"),
   ] %}
   {% for label, value, ic, grad, href in kpis %}

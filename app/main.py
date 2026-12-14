@@ -311,12 +311,22 @@ VERSION_OPS = {"lt": ("<", lambda c: c < 0), "le": ("≤", lambda c: c <= 0), "e
 
 
 @app.get("/packages")
-async def packages_page(request: Request, user=Depends(current_user), q: str = "", op: str = "", ver: str = ""):
-    """Search the stored package lists of all visible devices, optionally filtered by version."""
+async def packages_page(request: Request, user=Depends(current_user), q: str = "", op: str = "", ver: str = "",
+                        pending: str = ""):
+    """Search the stored package lists of all visible devices, optionally filtered by version.
+    pending=all|security lists the pending updates from the devices' facts instead."""
     q, ver = q.strip(), ver.strip()
+    pending = pending if pending in ("all", "security") else ""
     groups: dict[str, list] = {}
     truncated = False
-    if q:
+    if pending:
+        for d in devices_view(user["acc"]):
+            for u in d["facts"].get("upgradable") or []:
+                if (pending == "all" or u["security"]) and q.lower() in u["name"].lower():
+                    groups.setdefault(u["name"], []).append(
+                        {"name": u["name"], "version": u["from"] or "–", "arch": "", "device_id": d["id"],
+                         "device": d["name"], "pending": u})
+    elif q:
         cond, args = user["acc"].sql_filter("device.view", "p.device_id")
         like = "%" + q.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
         rows = db.q(f"SELECT p.name, p.version, p.arch, d.id AS device_id, d.name AS device, d.facts_json "
@@ -333,7 +343,7 @@ async def packages_page(request: Request, user=Depends(current_user), q: str = "
                 updates[r["device_id"]] = {u["name"]: u for u in json.loads(r["facts_json"] or "{}").get("upgradable", [])}
             groups.setdefault(r["name"], []).append({**dict(r), "pending": updates[r["device_id"]].get(r["name"])})
     ordered = sorted(groups.items(), key=lambda g: (g[0] != q, g[0]))
-    return render(request, "packages.html", user, q=q, op=op, ver=ver, ops=VERSION_OPS, groups=ordered,
+    return render(request, "packages.html", user, q=q, op=op, ver=ver, ops=VERSION_OPS, groups=ordered, pending=pending,
                   devices=len({r["device_id"] for _, rs in ordered for r in rs}), truncated=truncated)
 
 
