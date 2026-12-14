@@ -19,12 +19,13 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import crypto, db, inventory, jobs, ldap_auth, rbac, scheduler, trust, updater
+from . import crypto, cvss, db, inventory, jobs, ldap_auth, rbac, scheduler, trust, updater
 
 BASE = Path(__file__).parent
 templates = Jinja2Templates(directory=BASE / "templates")
 templates.env.globals.update(STATUS=jobs.STATUS, KINDS=jobs.KIND_LABELS, PARALLEL=jobs.PARALLEL,
-                              PERMISSIONS=rbac.PERMISSIONS, PERMISSION_SECTIONS=rbac.PERMISSION_SECTIONS)
+                              PERMISSIONS=rbac.PERMISSIONS, PERMISSION_SECTIONS=rbac.PERMISSION_SECTIONS,
+                              CVSS=cvss.SCORES, CVSS_LABELS=cvss.LABELS, cvss_level=cvss.level)
 
 
 def _bytes(n):
@@ -43,7 +44,8 @@ templates.env.filters["bytes"] = _bytes
 @asynccontextmanager
 async def lifespan(app):
     prepare_db()
-    tasks = [asyncio.create_task(updater.check_loop()), asyncio.create_task(scheduler.loop(run_schedule))]
+    tasks = [asyncio.create_task(updater.check_loop()), asyncio.create_task(scheduler.loop(run_schedule)),
+             asyncio.create_task(cvss.loop())]
     yield
     for t in tasks:
         t.cancel()
@@ -67,6 +69,7 @@ def prepare_db():
     for s in db.q("SELECT id FROM schedules"):  # runs missed while down are skipped
         scheduler.reschedule(s["id"])
     trust.reset()
+    cvss.load()
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -351,7 +354,23 @@ async def dashboard(request: Request, user=Depends(current_user)):
     cond, args = acc.sql_filter("device.view")
     recent = db.q(f"SELECT * FROM actions WHERE {cond} ORDER BY id DESC LIMIT 8", *args)
     return render(request, "dashboard.html", user, stats=stats, attention=attention, recent=recent,
-                  **mass_ctx(devices))
+                  vulns=severe_cves(devices), **mass_ctx(devices))
+
+
+def severe_cves(devices: list) -> dict:
+    """CVEs rated high or critical that a pending update fixes: NVD rating, else the distro's for the package."""
+    found: dict[str, dict] = {}
+    for d in devices:
+        for u in d["facts"].get("upgradable") or []:
+            for c in u.get("cves") or []:
+                score, sev = cvss.SCORES.get(c, (None, ""))
+                sev = sev or cvss.DISTRO.get(u.get("severity"), "")
+                if sev in ("CRITICAL", "HIGH"):
+                    v = found.setdefault(c, {"id": c, "score": score, "sev": sev, "devices": set(), "pkgs": set()})
+                    v["devices"].add(d["id"])
+                    v["pkgs"].add(u["name"])
+    rows = sorted(found.values(), key=lambda v: (cvss.LEVELS.index(v["sev"]), -(v["score"] or 0), v["id"]))
+    return {"rows": rows, "devices": len(set().union(*(v["devices"] for v in rows))) if rows else 0}
 
 
 # ---------- devices ----------

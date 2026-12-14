@@ -9,6 +9,11 @@ eigene Befehle als root ausführen. Alles läuft über SSH in einer PTY, je nach
 
 Den Paketmanager erkennt RootPulse selbst: `apt` auf Debian/Ubuntu, `dnf` auf der Red-Hat-Familie. Auf RHEL-Systemen liefert
 `dnf-plugins-core` die Neustart-Erkennung (`needs-restarting`) und gesperrte Pakete (`versionlock`); ohne das Paket fehlen nur diese Angaben.
+
+Sicherheits-Updates zeigen die behobenen CVEs. Ihre CVSS-Bewertung holt RootPulse bei der NVD (services.nvd.nist.gov) – dabei
+gehen nur CVE-Nummern raus, keine Hostnamen oder Paketlisten. Lücken der Stufe Hoch/Kritisch erscheinen als Warnung im Dashboard.
+Ohne API-Schlüssel erlaubt die NVD nur wenige Abfragen pro Minute; mit `ROOTPULSE_NVD_API_KEY`
+([kostenlos beantragen](https://nvd.nist.gov/developers/request-an-api-key)) geht es etwa zehnmal schneller.
 RHEL/CentOS 7 (nur `yum`) wird nicht unterstützt.
 Jeder Befehl und jede Ausgabe landet im **Aktionslog**; stellt ein Gerät eine Rückfrage (z.B. dpkg-Conffile-Konflikt),
 wird die Aktion als **„Wartet auf Eingabe“** markiert und kann im Web-UI beantwortet werden.

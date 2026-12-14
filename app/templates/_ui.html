@@ -43,9 +43,14 @@
 <span class="pill pill-{{ state[1] }}" {{ attrs|safe }}><span class="dot"></span>{{ state[0] }}</span>
 {%- endmacro %}
 
+{% macro sev_chip(sev) -%}
+{{ "chip-rose" if sev in ("CRITICAL", "HIGH") else "chip-amber" if sev == "MEDIUM" else "" }}
+{%- endmacro %}
+
 {% macro cves(u, limit=3) -%}
-{% if u.severity %}<span class="chip {{ 'chip-rose' if u.severity in ('Critical', 'Important') else 'chip-amber' }}" title="Schweregrad laut Distribution">{{ u.severity }}</span> {% endif %}
-{%- for c in (u.cves or [])[:limit] %}<a href="https://www.cve.org/CVERecord?id={{ c }}" target="_blank" rel="noopener" class="chip font-mono hover:underline">{{ c }}</a> {% endfor %}
+{% set lvl = cvss_level(u) %}
+{% if lvl %}<span class="chip {{ sev_chip(lvl) }}" title="Höchste Stufe der behobenen Lücken (NVD{{ ', sonst Distribution' if u.severity }})">{{ CVSS_LABELS[lvl] }}</span> {% endif %}
+{%- for c in (u.cves or [])[:limit] %}{% set s = CVSS.get(c) %}<a href="https://www.cve.org/CVERecord?id={{ c }}" target="_blank" rel="noopener" class="chip {{ sev_chip(s[1]) if s }} font-mono hover:underline" title="{{ 'CVSS %s (%s)'|format(s[0], CVSS_LABELS[s[1]]) if s and s[1] else 'noch keine CVSS-Bewertung' }}">{{ c }}{% if s and s[0] is not none %} · {{ s[0] }}{% endif %}</a> {% endfor %}
 {%- if (u.cves or [])|length > limit %}<span class="chip" title="{{ u.cves[limit:]|join(', ') }}">+{{ u.cves|length - limit }}</span>{% endif %}
 {%- endmacro %}
 

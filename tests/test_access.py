@@ -236,7 +236,7 @@ def test_package_search():
              "VALUES (?, 1, 'curlx', 'amd64', NULL, '8.1')", deb)
         assert "openssl" in c.get("/packages", params={"pending": "security", "q": "cve-2024-0727"}).text
         page = c.get(f"/devices/{deb}").text
-        assert "CVE-2024-0727" in page and "Important" in page and "curlx" in page and "neu installiert" in page
+        assert "CVE-2024-0727" in page and "Hoch" in page and "curlx" in page and "neu installiert" in page
 
 
 def test_templates_and_services():
@@ -359,6 +359,39 @@ def test_backup_restore():
         assert other.get("/backup", follow_redirects=False).headers["location"] == "/login", "old sessions must end"
         assert c.post("/login", data=login).url.path == "/"
         assert c.get("/backup").status_code == 200
+
+
+def test_cvss_dashboard():
+    from fastapi.testclient import TestClient
+    from app import cvss, main
+    nvd = {"vulnerabilities": [{"cve": {"metrics": {
+        "cvssMetricV31": [{"source": "cna", "type": "Secondary", "cvssData": {"baseScore": 5.5, "baseSeverity": "MEDIUM"}},
+                          {"source": "nvd", "type": "Primary", "cvssData": {"baseScore": 9.8, "baseSeverity": "CRITICAL"}}],
+        "cvssMetricV2": [{"cvssData": {"baseScore": 5.0}, "baseSeverity": "MEDIUM"}]}}}]}
+    assert cvss.parse(nvd) == (9.8, "CRITICAL") and cvss.parse({"vulnerabilities": []}) == (None, "")
+    assert cvss.parse({"vulnerabilities": [{"cve": {"metrics": {"cvssMetricV2": nvd["vulnerabilities"][0]["cve"]
+                                                                ["metrics"]["cvssMetricV2"]}}}]}) == (5.0, "MEDIUM")
+
+    for cve, score, sev in (("CVE-2099-0001", 9.8, "CRITICAL"), ("CVE-2099-0002", 4.0, "MEDIUM")):
+        db.x("INSERT OR REPLACE INTO cve_scores(id, score, severity, fetched) VALUES (?,?,?,0)", cve, score, sev)
+    cvss.load()
+    assert cvss.level({"cves": ["CVE-2099-0002"], "severity": "Important"}) == "HIGH", "distro rating counts too"
+    assert cvss.level({"cves": ["CVE-2099-0002", "CVE-2099-0001"]}) == "CRITICAL"
+    assert cvss.level({"cves": ["CVE-2099-0009"]}) == ""
+
+    did = db.x("INSERT INTO devices(name, host, username, password_enc, root_username, root_password_enc, created, "
+               "facts_json) VALUES ('cv-host', 'h', '', '', 'root', '', 0, ?)", json.dumps({"upgradable": [
+                   {"name": "libfoo", "from": "1", "to": "2", "source": "s", "security": True,
+                    "cves": ["CVE-2099-0001", "CVE-2099-0002"]}]}))
+    admin_role = db.q1("SELECT id FROM roles WHERE builtin=1")[0]
+    uid = db.x("INSERT INTO users(username, pw_hash, created) VALUES ('cv-admin', ?, 0)", crypto.hash_pw("cv-password"))
+    db.x("INSERT INTO user_roles(user_id, role_id) VALUES (?,?)", uid, admin_role)
+    with TestClient(main.app) as c:
+        c.post("/login", data={"username": "cv-admin", "password": "cv-password"})
+        page = c.get("/").text
+        assert "CVE-2099-0001" in page and "Kritisch" in page and "CVE-2099-0002" not in page, "only high/critical"
+        assert "CVE-2099-0001 · 9.8" in c.get(f"/devices/{did}").text
+    db.x("DELETE FROM devices WHERE id=?", did)
 
 
 def test_totp():

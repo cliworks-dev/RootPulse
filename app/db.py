@@ -156,6 +156,13 @@ CREATE TABLE IF NOT EXISTS package_changes (
     new_version TEXT
 );
 CREATE INDEX IF NOT EXISTS package_changes_device ON package_changes(device_id, ts);
+-- NVD CVSS per CVE id (app/cvss.py); severity '' = NVD has not rated it yet
+CREATE TABLE IF NOT EXISTS cve_scores (
+    id TEXT PRIMARY KEY,
+    score REAL,
+    severity TEXT NOT NULL DEFAULT '',
+    fetched REAL NOT NULL
+);
 """
 
 
