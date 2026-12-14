@@ -51,7 +51,7 @@ echo "==reboot_pkgs=="; cat /var/run/reboot-required.pkgs 2>/dev/null
 echo "==needrestart=="; command -v needrestart >/dev/null && needrestart -b 2>/dev/null
 elif command -v dnf >/dev/null 2>&1; then
 export LC_ALL=C
-echo "==installed=="; rpm -qa --qf '%{NAME}\t%|EPOCH?{%{EPOCH}:}:{}|%{VERSION}-%{RELEASE}\t%{ARCH}\t%{SIZE}\t%{SUMMARY}\n' 2>/dev/null | grep -v '^gpg-pubkey' | awk -F'\t' -v OFS='\t' '{$4=int($4/1024)}1'
+echo "==installed=="; rpm -qa --qf '%{NAME}\t%|EPOCH?{%{EPOCH}:}:{}|%{VERSION}-%{RELEASE}\t%{ARCH}\t%{SIZE}\t%{SUMMARY}\t%{SOURCERPM}\n' 2>/dev/null | grep -v '^gpg-pubkey' | awk -F'\t' -v OFS='\t' '{$4=int($4/1024)}1'
 echo "==rpm_updates=="; dnf -q check-update 2>/dev/null; echo "rc=$?"
 echo "==rpm_security=="; dnf -q updateinfo list --security 2>/dev/null
 echo "==rpm_cves=="; dnf -q updateinfo list --security --with-cve 2>/dev/null
@@ -351,6 +351,9 @@ def parse(text: str) -> dict:
             installed.append({"name": parts[0], "version": parts[1], "arch": parts[2],
                               "size_kb": int(parts[3]) if parts[3].isdigit() else None, "summary": parts[4],
                               "source": parts[5], "source_version": parts[6]})
+            if parts[5].endswith(".src.rpm"):  # rpm: name-version-release.src.rpm
+                src = parts[5][:-8].rsplit("-", 2)
+                installed[-1].update(source=src[0], source_version="-".join(src[1:]))
 
     upgradable = _rpm_updates(sections["rpm_updates"], installed) if "rpm_updates" in sections else None
     security = {_rpm_name(l.split()[-1]) for l in sections.get("rpm_security", [])}

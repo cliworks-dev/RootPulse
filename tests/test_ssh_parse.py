@@ -76,7 +76,7 @@ def test_inventory_parse_dnf():
         "==os==", 'PRETTY_NAME="Rocky Linux 9.4 (Blue Onyx)"', "ID=rocky", 'VERSION_ID="9.4"',
         "==kernel==", "5.14.0-427.13.1.el9_4.x86_64", "==kernel_latest==", "5.14.0-427.16.1.el9_4.x86_64",
         "==installed==",
-        "openssl\t1:3.0.7-27.el9\tx86_64\t1712\tUtilities from the general purpose cryptography library with TLS implementation",
+        "openssl\t1:3.0.7-27.el9\tx86_64\t1712\tUtilities from the general purpose cryptography library with TLS implementation\topenssl-3.0.7-27.el9.src.rpm",
         "kernel\t5.14.0-427.13.1.el9_4\tx86_64\t0\tThe Linux kernel",
         "kernel\t5.14.0-427.16.1.el9_4\tx86_64\t0\tThe Linux kernel",
         "nginx\t1:1.20.1-14.el9_2.1\tx86_64\t48\tA high performance web server",
@@ -105,7 +105,8 @@ def test_inventory_parse_dnf():
     f = inventory.parse(out)
     assert f["os_id"] == "rocky" and f["pkg_manager"] == "dnf"
     assert f["installed"][0] == {"name": "openssl", "version": "1:3.0.7-27.el9", "arch": "x86_64", "size_kb": 1712,
-                                 "summary": "Utilities from the general purpose cryptography library with TLS implementation", "source": "", "source_version": ""}
+                                 "summary": "Utilities from the general purpose cryptography library with TLS implementation", "source": "openssl",
+                                 "source_version": "3.0.7-27.el9"}
     assert [u["name"] for u in f["upgradable"]] == ["kernel", "openssl", "python3-very-long-package-name-that-wraps"]
     assert f["upgradable"][0]["from"] == "5.14.0-427.16.1.el9_4"  # newest installed kernel
     assert f["upgradable"][1] == {"name": "openssl", "from": "1:3.0.7-27.el9", "to": "1:3.0.7-28.el9_4",

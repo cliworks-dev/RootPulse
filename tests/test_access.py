@@ -434,8 +434,23 @@ def test_open_vulns():
     assert secdata.match("ubuntu", ub, [("bar-utils", "1", "bar", "1"), ("libbar1", "1", "bar", "1"), ("baz", "1", "", "")]) \
         == [("bar-utils", "1", "bar", "CVE-2099-2000", "high")], "one row per source package and CVE"
 
+    rh = f"""<oval_definitions {ns}><definitions>
+      <definition id="r1" class="vulnerability"><metadata><reference source="CVE" ref_id="CVE-2099-3000"/>
+        <advisory><severity>Important</severity><affected><resolution state="Will not fix">
+        <component>lame</component><component>lame-libs</component></resolution></affected></advisory></metadata></definition>
+      <definition id="r2" class="patch"><metadata><reference source="CVE" ref_id="CVE-2099-3001"/>
+        <advisory><affected><resolution state="Affected"><component>x</component></resolution></affected></advisory></metadata></definition>
+      </definitions></oval_definitions>"""
+    feed = secdata.parse_rhel(bz2.compress(rh.encode()))
+    assert feed == {"lame": [("CVE-2099-3000", "high", None)], "lame-libs": [("CVE-2099-3000", "high", None)]}
+    assert secdata.match("rhel", feed, [("lame-libs", "3.100-12.el9", "lame", "3.100-12.el9"), ("lame", "3.100-12.el9", "", "")]) \
+        == [("lame", "3.100-12.el9", "lame", "CVE-2099-3000", "high")], "grouped by source package"
+    assert secdata.feed_key({"os_id": "rocky", "os_version": "9.4"}) == "rhel/9"
+    assert secdata.feed_key({"os_id": "almalinux", "os_version": "8.10"}) == "rhel/8"
+    assert secdata.feed_key({"os_id": "rhel", "os_version": "10.0"}) is None, "no unpatched OVAL for RHEL 10"
+    feed = secdata.parse_debian(deb)
     assert secdata.feed_key({"os_id": "debian", "os_codename": "trixie"}) == "debian/trixie"
-    assert secdata.feed_key({"os_id": "rocky", "os_codename": ""}) is None
+    assert secdata.feed_key({"os_id": "fedora", "os_version": "40"}) is None
     assert secdata.feed_key({"os_id": "ubuntu", "os_codename": "x/../y"}) is None
     did = db.x("INSERT INTO devices(name, host, username, password_enc, root_username, root_password_enc, created, "
                "facts_json) VALUES ('ov-host', 'h', '', '', 'root', '', 0, ?)",

@@ -1,6 +1,7 @@
 """Known vulnerabilities without a fix in the distribution, matched against the stored package lists.
 The distro's security data is downloaded once per release and compared locally: only the release name
-leaves RootPulse. Debian: the security tracker's debsecan feed. Ubuntu: the CVE OVAL file.
+leaves RootPulse. Debian: the security tracker's debsecan feed. Ubuntu: the CVE OVAL file. RHEL and its
+rebuilds Rocky/Alma (same package names): Red Hat's OVAL "including unpatched" per major release (8, 9).
 Updates that fix a CVE are not listed here; they appear as pending updates with their CVEs."""
 import asyncio
 import bz2
@@ -17,7 +18,11 @@ from . import db, inventory, trust
 FEEDS = {
     "debian": "https://security-tracker.debian.org/tracker/debsecan/release/1/{}",
     "ubuntu": "https://security-metadata.canonical.com/oval/com.ubuntu.{}.cve.oval.xml.bz2",
+    "rhel": "https://security.access.redhat.com/data/oval/v2/RHEL{0}/rhel-{0}-including-unpatched.oval.xml.bz2",
 }
+RHEL_LIKE = ("rhel", "rocky", "almalinux")
+RHEL_MAJORS = ("8", "9")  # ponytail: RHEL 10 has no unpatched OVAL (CSAF/VEX only), add a VEX parser if needed
+RH_SEVERITY = {"Critical": "critical", "Important": "high", "Moderate": "medium", "Low": "low"}
 REFRESH, RETRY = 86400, 3600
 URGENCY = {"L": "low", "M": "medium", "H": "high"}  # debsecan flag -> distro rating (cvss.DISTRO)
 _tried: dict[str, float] = {}
@@ -25,6 +30,9 @@ _tried: dict[str, float] = {}
 
 def feed_key(facts: dict) -> str | None:
     os_id, codename = facts.get("os_id"), facts.get("os_codename")
+    if os_id in RHEL_LIKE:
+        major = (facts.get("os_version") or "").split(".")[0]
+        return f"rhel/{major}" if major in RHEL_MAJORS else None
     return f"{os_id}/{codename}" if os_id in FEEDS and codename and codename.isalnum() else None
 
 
@@ -49,6 +57,20 @@ def parse_debian(raw: bytes) -> dict:
     return out
 
 
+def _oval_items(raw: bytes):
+    """Streams the entries of an OVAL file (definitions, tests, objects, variables: depth 2) and frees each one,
+    so a 300-700 MB XML never sits in memory."""
+    stack = []
+    for event, el in ET.iterparse(bz2.BZ2File(io.BytesIO(raw)), ("start", "end")):
+        if event == "start":
+            stack.append(el)
+            continue
+        stack.pop()
+        if len(stack) == 2:  # <oval_definitions><definitions><definition>
+            yield el.tag.rsplit("}", 1)[-1], el
+            stack[-1].clear()  # drops this and every earlier entry of the section
+
+
 def parse_ubuntu(raw: bytes) -> dict:
     """OVAL: a criterion whose dpkginfo test has no version state means "might be affected", no fix released.
     Returns binary package -> [(cve, priority, source)]."""
@@ -56,8 +78,7 @@ def parse_ubuntu(raw: bytes) -> dict:
     unfixed: dict[str, str] = {}  # test id -> object id
     objects: dict[str, str] = {}  # object id -> variable id
     variables: dict[str, list] = {}
-    for _, el in ET.iterparse(bz2.BZ2File(io.BytesIO(raw))):
-        tag = el.tag.rsplit("}", 1)[-1]
+    for tag, el in _oval_items(raw):
         if tag == "definition":
             if el.get("class") == "vulnerability":
                 ref = next((r.get("ref_id") for r in el.iter() if r.tag.endswith("}reference")
@@ -66,17 +87,13 @@ def parse_ubuntu(raw: bytes) -> dict:
                 for c in el.iter():
                     if ref and c.tag.endswith("}criterion") and " source package in " in c.get("comment", ""):
                         crit[c.get("test_ref")] = (ref, prio, c.get("comment").split(" ", 1)[0])
-            el.clear()
         elif tag == "dpkginfo_test":
             if not any(c.tag.endswith("}state") for c in el):
                 unfixed[el.get("id")] = next(c.get("object_ref") for c in el if c.tag.endswith("}object"))
-            el.clear()
         elif tag == "dpkginfo_object":
             objects[el.get("id")] = next((c.get("var_ref") for c in el if c.tag.endswith("}name")), "")
-            el.clear()
         elif tag == "constant_variable":
             variables[el.get("id")] = [v.text for v in el]
-            el.clear()
     out: dict[str, list] = {}
     for test, obj in unfixed.items():
         if test in crit:
@@ -85,13 +102,31 @@ def parse_ubuntu(raw: bytes) -> dict:
     return out
 
 
+def parse_rhel(raw: bytes) -> dict:
+    """Red Hat OVAL: CVE definitions list the not yet fixed binary packages under
+    <resolution state="Affected|Fix deferred|Will not fix|...">. Returns binary package -> [(cve, severity, None)]."""
+    out: dict[str, list] = {}
+    for tag, el in _oval_items(raw):
+        if tag == "definition" and el.get("class") == "vulnerability":
+            cve = next((r.get("ref_id") for r in el.iter() if r.tag.endswith("}reference")
+                        and r.get("source") == "CVE"), None)
+            sev = next((RH_SEVERITY.get(s.text, "") for s in el.iter() if s.tag.endswith("}severity")), "")
+            for c in el.iter():
+                if cve and c.tag.endswith("}component") and c.text:
+                    out.setdefault(c.text.strip(), []).append((cve, sev, None))
+    return out
+
+
+PARSERS = {"debian": parse_debian, "ubuntu": parse_ubuntu, "rhel": parse_rhel}
+
+
 def match(kind: str, feed: dict, packages: list) -> list:
     """packages: rows (name, version, source, source_version). Returns (package, version, source, cve, urgency);
     one row per source package and CVE, `package` is the first affected binary (to notice a later upgrade)."""
     found: dict[tuple, tuple] = {}
     for name, version, source, src_ver in sorted(packages):
-        if kind == "ubuntu":
-            hits = [(cve, prio, src) for cve, prio, src in feed.get(name, [])]
+        if kind != "debian":  # binary name lists, no version: no fix released for any version
+            hits = [(cve, prio, src or source or name) for cve, prio, src in feed.get(name, [])]
         else:  # debsecan's is_vulnerable
             source, src_ver = source or name, src_ver or version
             hits = []
@@ -129,7 +164,7 @@ async def refresh():
             async with httpx.AsyncClient(timeout=120, verify=trust.ssl_context(), follow_redirects=True) as c:
                 r = await c.get(FEEDS[kind].format(release))
                 r.raise_for_status()
-            feed = await asyncio.to_thread(parse_debian if kind == "debian" else parse_ubuntu, r.content)
+            feed = await asyncio.to_thread(PARSERS[kind], r.content)
         except (httpx.HTTPError, ValueError, OSError, EOFError, ET.ParseError) as e:
             print(f"Sicherheitsdaten {key} nicht geladen: {e or type(e).__name__}", flush=True)
             continue
