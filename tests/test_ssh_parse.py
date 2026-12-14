@@ -59,7 +59,7 @@ def test_inventory_parse():
                                  "summary": "GNU Bourne Again SHell"}
     assert f["packages"] == 2 and f["updates"] == 3 and f["security_updates"] == 1
     assert f["upgradable"][0] == {"name": "libssl3", "from": "3.0.11-1~deb12u1", "to": "3.0.11-1~deb12u2",
-                                  "source": "Debian-Security:12/stable-security", "security": True}
+                                  "source": "Debian-Security:12/stable-security", "security": True, "cves": []}
     assert f["upgradable"][2]["from"] is None and f["held"] == ["nginx"]
     assert f["reboot_required"] and f["reboot_pkgs"] == ["libc6", "linux-image-6.1.0-21-amd64"]
     assert len(f["reboot_reasons"]) == 2  # flag file + kernel mismatch (needrestart kernel note is redundant then)
@@ -109,7 +109,7 @@ def test_inventory_parse_dnf():
     assert [u["name"] for u in f["upgradable"]] == ["kernel", "openssl", "python3-very-long-package-name-that-wraps"]
     assert f["upgradable"][0]["from"] == "5.14.0-427.16.1.el9_4"  # newest installed kernel
     assert f["upgradable"][1] == {"name": "openssl", "from": "1:3.0.7-27.el9", "to": "1:3.0.7-28.el9_4",
-                                  "source": "baseos", "security": True}
+                                  "source": "baseos", "security": True, "cves": []}
     assert f["upgradable"][2]["to"] == "2.1-3.el9" and f["upgradable"][2]["from"] is None
     assert f["updates"] == 3 and f["security_updates"] == 1 and f["held"] == ["nginx"]
     assert f["reboot_required"] and f["reboot_pkgs"] == ["glibc", "kernel"]
@@ -237,6 +237,31 @@ def test_accounts():
           f"k\t{pub} c\r\n"
     assert [a["name"] for a in inventory.account_state(out)] == ["alice"]
     assert inventory.account_state("nothing") is None
+
+def test_cves_and_changes():
+    apt = ("==upgradable==\n"
+           "Inst libssl3 [3.0.11-1~deb12u1] (3.0.11-1~deb12u2 Debian-Security:12/stable-security [amd64])\n"
+           "Inst openssl [3.0.11-1~deb12u1] (3.0.11-1~deb12u2 Debian-Security:12/stable-security [amd64])\n"
+           "Inst vim [2:9.0-1] (2:9.0-2 Debian:12/stable [amd64])\n"
+           "==cves==\np\tlibssl3\topenssl\nc\topenssl\tCVE-2023-5678\nc\topenssl\tCVE-2024-0727\np\topenssl\topenssl\n")
+    up = {u["name"]: u for u in inventory.parse(apt)["upgradable"]}
+    assert up["libssl3"]["cves"] == up["openssl"]["cves"] == ["CVE-2024-0727", "CVE-2023-5678"]
+    assert up["vim"]["cves"] == [] and "severity" not in up["libssl3"]
+
+    rpm = ("==installed==\nopenssl\t1:3.0.7-24.el9\tx86_64\t1\ts\n==rpm_updates==\n"
+           "openssl.x86_64  1:3.0.7-27.el9  baseos\nrc=100\n==rpm_security==\n"
+           "RLSA-2024:1234 Moderate/Sec. openssl-1:3.0.7-27.el9.x86_64\n==rpm_cves==\n"
+           "CVE-2023-5678 Moderate/Sec. openssl-1:3.0.7-27.el9.x86_64\n"
+           "CVE-2024-0727 Important/Sec. openssl-1:3.0.7-27.el9.x86_64\n")
+    u = inventory.parse(rpm)["upgradable"][0]
+    assert u["security"] and u["cves"] == ["CVE-2024-0727", "CVE-2023-5678"] and u["severity"] == "Important"
+
+    old = {("a", "amd64"): "1", ("b", "amd64"): "1", ("c", "all"): "1"}
+    new = [{"name": "a", "arch": "amd64", "version": "1"}, {"name": "b", "arch": "amd64", "version": "2"},
+           {"name": "d", "arch": "amd64", "version": "1"}]
+    assert inventory.package_changes(old, new) == [("b", "amd64", "1", "2"), ("c", "all", "1", None),
+                                                   ("d", "amd64", None, "1")]
+
 
 def test_inventory_script_syntax():
     # .strip() once ate the newline after ACCOUNTS ("doneif ..."); let bash parse the whole script

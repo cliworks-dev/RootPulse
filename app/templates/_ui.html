@@ -43,6 +43,12 @@
 <span class="pill pill-{{ state[1] }}" {{ attrs|safe }}><span class="dot"></span>{{ state[0] }}</span>
 {%- endmacro %}
 
+{% macro cves(u, limit=3) -%}
+{% if u.severity %}<span class="chip {{ 'chip-rose' if u.severity in ('Critical', 'Important') else 'chip-amber' }}" title="Schweregrad laut Distribution">{{ u.severity }}</span> {% endif %}
+{%- for c in (u.cves or [])[:limit] %}<a href="https://www.cve.org/CVERecord?id={{ c }}" target="_blank" rel="noopener" class="chip font-mono hover:underline">{{ c }}</a> {% endfor %}
+{%- if (u.cves or [])|length > limit %}<span class="chip" title="{{ u.cves[limit:]|join(', ') }}">+{{ u.cves|length - limit }}</span>{% endif %}
+{%- endmacro %}
+
 {% macro ts(value, fmt="dt") -%}
 {% if value %}<time data-ts="{{ value }}" data-fmt="{{ fmt }}"></time>{% else %}<span class="text-zinc-400">–</span>{% endif %}
 {%- endmacro %}

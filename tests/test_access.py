@@ -229,6 +229,14 @@ def test_package_search():
         sec = c.get("/packages", params={"pending": "security"}).text
         assert "3.0.15-1~deb12u1" in sec and "bashx" not in sec and "zlibx" not in sec, "security only, device scope"
         assert "bashx" in c.get("/packages", params={"pending": "all"}).text
+        db.x("UPDATE devices SET facts_json=? WHERE id=?", json.dumps({"upgradable": [
+            {"name": "openssl", "from": "3.0.11", "to": "3.0.15", "source": "s", "security": True,
+             "cves": ["CVE-2024-0727"], "severity": "Important"}]}), deb)
+        db.x("INSERT INTO package_changes(device_id, ts, name, arch, old_version, new_version) "
+             "VALUES (?, 1, 'curlx', 'amd64', NULL, '8.1')", deb)
+        assert "openssl" in c.get("/packages", params={"pending": "security", "q": "cve-2024-0727"}).text
+        page = c.get(f"/devices/{deb}").text
+        assert "CVE-2024-0727" in page and "Important" in page and "curlx" in page and "neu installiert" in page
 
 
 def test_templates_and_services():

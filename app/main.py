@@ -412,7 +412,7 @@ async def packages_page(request: Request, user=Depends(current_user), q: str = "
     if pending:
         for d in devices_view(user["acc"]):
             for u in d["facts"].get("upgradable") or []:
-                if (pending == "all" or u["security"]) and q.lower() in u["name"].lower():
+                if (pending == "all" or u["security"]) and q.lower() in " ".join([u["name"], *u.get("cves", [])]).lower():
                     groups.setdefault(u["name"], []).append(
                         {"name": u["name"], "version": u["from"] or "–", "arch": "", "device_id": d["id"],
                          "device": d["name"], "pending": u})
@@ -447,8 +447,9 @@ async def device_page(request: Request, did: int, user=Depends(current_user)):
     actions = db.q("SELECT * FROM actions WHERE device_id=? ORDER BY id DESC LIMIT 50", did)
     packages = db.q("SELECT name, version, arch, size_kb, summary FROM device_packages WHERE device_id=? ORDER BY name", did)
     upgradable = {u["name"]: u["to"] for u in devs[0]["facts"].get("upgradable") or []}
+    changes = db.q("SELECT * FROM package_changes WHERE device_id=? ORDER BY ts DESC, name LIMIT 500", did)
     return render(request, "device.html", user, d=devs[0], actions=actions, packages=packages, upgradable=upgradable,
-                  groups=[g[0] for g in groups])
+                  groups=[g[0] for g in groups], changes=changes)
 
 
 @app.post("/devices/{did}")

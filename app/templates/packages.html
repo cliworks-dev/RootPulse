@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_ui.html" import icon with context %}
+{% from "_ui.html" import icon, cves with context %}
 {% block title %}Pakete{% endblock %}
 {% block content %}
 <div>
@@ -9,7 +9,7 @@
 
 <form method="get" class="card mt-8 flex flex-wrap items-end gap-3 p-5">
   <label class="block min-w-48 flex-1">
-    <span class="label">Paketname enthält</span>
+    <span class="label">Paketname{{ " oder CVE" if pending }} enthält</span>
     <input type="search" name="q" value="{{ q }}" class="input mt-1.5" placeholder="z.B. openssl" autofocus {{ "required" if not pending }}>
   </label>
   <label class="block">
@@ -55,7 +55,7 @@
         <td><a href="/devices/{{ r.device_id }}" class="font-medium hover:underline">{{ r.device }}</a></td>
         <td class="font-mono text-xs">{{ r.version }}</td>
         <td class="text-xs text-zinc-500">{{ r.arch }}</td>
-        <td>{% if r.pending %}<span class="chip {{ 'chip-rose' if r.pending.security else 'chip-sky' }} font-mono" title="{{ 'Sicherheitsupdate' if r.pending.security else 'Update verfügbar' }}">→ {{ r.pending.to }}</span>{% else %}<span class="text-xs text-zinc-400">–</span>{% endif %}</td>
+        <td>{% if r.pending %}<span class="chip {{ 'chip-rose' if r.pending.security else 'chip-sky' }} font-mono" title="{{ 'Sicherheitsupdate' if r.pending.security else 'Update verfügbar' }}">→ {{ r.pending.to }}</span> {{ cves(r.pending) }}{% else %}<span class="text-xs text-zinc-400">–</span>{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>

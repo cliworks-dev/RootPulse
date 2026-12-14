@@ -144,6 +144,18 @@ CREATE TABLE IF NOT EXISTS device_packages (
     summary TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (device_id, name, arch)
 );
+-- what changed between two inventories; old/new_version NULL = not installed before/after
+CREATE TABLE IF NOT EXISTS package_changes (
+    id INTEGER PRIMARY KEY,
+    device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    action_id INTEGER REFERENCES actions(id) ON DELETE SET NULL,
+    ts REAL NOT NULL,
+    name TEXT NOT NULL,
+    arch TEXT NOT NULL,
+    old_version TEXT,
+    new_version TEXT
+);
+CREATE INDEX IF NOT EXISTS package_changes_device ON package_changes(device_id, ts);
 """
 
 

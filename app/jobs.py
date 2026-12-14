@@ -169,6 +169,14 @@ async def _run(aid: int, dev: dict, kind: str, command: str, queue: asyncio.Queu
             installed = facts.pop("installed")
             if installed:  # keep the old list if dpkg-query produced nothing
                 db.conn.execute("BEGIN")  # one transaction: autocommit per row would be thousands of fsyncs
+                old = {(r[0], r[1]): r[2] for r in db.conn.execute(
+                    "SELECT name, arch, version FROM device_packages WHERE device_id=?", (dev["id"],))}
+                if old:  # the first inventory is the baseline, not a change
+                    now = time.time()
+                    db.conn.executemany(
+                        "INSERT INTO package_changes(device_id, action_id, ts, name, arch, old_version, new_version) "
+                        "VALUES (?,?,?,?,?,?,?)",
+                        [(dev["id"], aid, now, *c) for c in inventory.package_changes(old, installed)])
                 db.conn.execute("DELETE FROM device_packages WHERE device_id=?", (dev["id"],))
                 db.conn.executemany(
                     "INSERT OR REPLACE INTO device_packages(device_id, name, version, arch, size_kb, summary) "

@@ -33,7 +33,18 @@ echo "==accounts=="
 """ + ACCOUNTS + r"""
 if command -v apt-get >/dev/null 2>&1; then
 echo "==installed=="; dpkg-query -W -f '${Package}\t${Version}\t${Architecture}\t${Installed-Size}\t${binary:Summary}\n' 2>/dev/null
-echo "==upgradable=="; apt-get -s -o Debug::NoLocking=1 dist-upgrade 2>/dev/null | grep '^Inst '
+inst=$(apt-get -s -o Debug::NoLocking=1 dist-upgrade 2>/dev/null | grep '^Inst ')
+echo "==upgradable=="; [ -n "$inst" ] && printf '%s\n' "$inst"
+echo "==cves=="
+# CVEs fixed by each security update: changelog entries newer than the installed version (once per source package)
+printf '%s\n' "$inst" | awk '/^Inst / && tolower($0) ~ /security/ {print $2}' | while read -r p; do
+  s=$(dpkg-query -W -f '${source:Package}' "$p" 2>/dev/null); s=${s:-$p}; printf 'p\t%s\t%s\n' "$p" "$s"
+  case " $seen " in *" $s "*) continue;; esac; seen="$seen $s"
+  v=$(dpkg-query -W -f '${source:Version}' "$p" 2>/dev/null)
+  timeout 20 apt-get changelog "$p" 2>/dev/null | awk -v v="$v" '/^[^ ]/ && index($0, " (" v ")") {f=1; exit} {b=b $0 "\n"} END {if (f) printf "%s", b}' |
+    grep -o 'CVE-[0-9]\{4\}-[0-9]\{4,\}' | sort -u | sed "s/^/c\t$s\t/"
+  [ "${PIPESTATUS[0]}" = 124 ] && break  # changelog server unreachable: don't wait 20 s per package
+done
 echo "==held=="; apt-mark showhold 2>/dev/null
 echo "==reboot=="; [ -f /var/run/reboot-required ] && echo yes || echo no
 echo "==reboot_pkgs=="; cat /var/run/reboot-required.pkgs 2>/dev/null
@@ -43,6 +54,7 @@ export LC_ALL=C
 echo "==installed=="; rpm -qa --qf '%{NAME}\t%|EPOCH?{%{EPOCH}:}:{}|%{VERSION}-%{RELEASE}\t%{ARCH}\t%{SIZE}\t%{SUMMARY}\n' 2>/dev/null | grep -v '^gpg-pubkey' | awk -F'\t' -v OFS='\t' '{$4=int($4/1024)}1'
 echo "==rpm_updates=="; dnf -q check-update 2>/dev/null; echo "rc=$?"
 echo "==rpm_security=="; dnf -q updateinfo list --security 2>/dev/null
+echo "==rpm_cves=="; dnf -q updateinfo list --security --with-cve 2>/dev/null
 echo "==rpm_held=="; dnf -q versionlock list 2>/dev/null
 echo "==rpm_reboot=="; dnf -q needs-restarting -r 2>/dev/null
 echo "==rpm_services=="; dnf -q needs-restarting -s 2>/dev/null
@@ -270,6 +282,42 @@ def account_state(output: str) -> list | None:
     return _accounts([l.strip() for l in lines[idx[-1] + 1:] if l.strip()]) if idx else None
 
 
+SEVERITY = ["Critical", "Important", "Moderate", "Low"]  # Red Hat ratings, most severe first
+
+
+def _attach_cves(upgradable: list, sections: dict):
+    """Set u["cves"] (sorted ids) and, where the distro rates it (dnf), u["severity"] on each update."""
+    cves: dict[str, set] = {}
+    sevs: dict[str, set] = {}
+    src: dict[str, str] = {}
+    for line in sections.get("cves", []):  # apt: "p <pkg> <source>" and "c <source> <CVE>"
+        t = line.split("\t")
+        if len(t) == 3 and t[0] == "p":
+            src[t[1]] = t[2]
+        elif len(t) == 3 and t[0] == "c":
+            cves.setdefault(t[1], set()).add(t[2])
+    for line in sections.get("rpm_cves", []):  # dnf: "CVE-2024-0727 Moderate/Sec. openssl-1:3.0.7-27.el9.x86_64"
+        t = line.split()
+        if len(t) == 3 and t[0].startswith("CVE-"):
+            name = _rpm_name(t[2])
+            cves.setdefault(name, set()).add(t[0])
+            if (sev := t[1].split("/")[0]) in SEVERITY:
+                sevs.setdefault(name, set()).add(sev)
+    for u in upgradable:
+        key = src.get(u["name"], u["name"])
+        u["cves"] = sorted(cves.get(key, ()), key=lambda c: [int(x) for x in c.split("-")[1:]], reverse=True)
+        if key in sevs:
+            u["severity"] = min(sevs[key], key=SEVERITY.index)
+
+
+def package_changes(old: dict, new: list) -> list[tuple]:
+    """(name, arch, old_version, new_version) per changed package; None = not installed before/after.
+    `old` maps (name, arch) -> version from the stored list, `new` is the parsed "installed" list."""
+    now = {(p["name"], p["arch"]): p["version"] for p in new}
+    return sorted((name, arch, old.get((name, arch)), now.get((name, arch)))
+                  for name, arch in old.keys() | now.keys() if old.get((name, arch)) != now.get((name, arch)))
+
+
 def _int(lines, idx=0):
     try:
         return int(lines[0].split()[idx])
@@ -314,6 +362,7 @@ def parse(text: str) -> dict:
         if m:
             upgradable.append({"name": m.group(1), "from": m.group(2), "to": m.group(3), "source": m.group(4),
                                "security": "security" in m.group(4).lower()})
+    _attach_cves(upgradable or [], sections)
 
     # Why a reboot is needed: flag file (+ package list), running vs. newest installed kernel, needrestart.
     kernel, kernel_latest = first("kernel"), first("kernel_latest")

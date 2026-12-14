@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_ui.html" import icon, pill, ts, action_row, device_form, modal, template_fields with context %}
+{% from "_ui.html" import icon, pill, ts, cves, action_row, device_form, modal, template_fields with context %}
 {% block title %}{{ d.name }}{% endblock %}
 {% block content %}
 {% set f = d.facts %}
@@ -159,6 +159,7 @@
       <button type="button" class="tab" data-tab="inst">Installiert <span class="tab-count">{{ packages|length }}</span></button>
       <button type="button" class="tab" data-tab="svc">Dienste <span class="tab-count {{ 'bg-rose-500/15 text-rose-600 dark:text-rose-400' if f.services_failed }}" {% if f.services_failed %}title="{{ f.services_failed }} fehlgeschlagen"{% endif %}>{{ f.services_failed or (f.services or [])|length }}</span></button>
       <button type="button" class="tab" data-tab="acct">Benutzer <span class="tab-count">{{ (f.accounts or [])|length }}</span></button>
+      <button type="button" class="tab" data-tab="hist">Verlauf <span class="tab-count">{{ changes|length }}</span></button>
     </div>
     <input type="search" class="input w-full py-1.5 sm:w-64" placeholder="Filtern …" data-filter aria-label="Filtern">
   </div>
@@ -166,13 +167,14 @@
     {% if f.upgradable %}
     <div class="max-h-[32rem] overflow-auto">
       <table class="table">
-        <thead class="sticky top-0 bg-white dark:bg-zinc-900"><tr><th>Paket</th><th>Installiert</th><th>Neu</th><th>Quelle</th></tr></thead>
+        <thead class="sticky top-0 bg-white dark:bg-zinc-900"><tr><th>Paket</th><th>Installiert</th><th>Neu</th><th>CVEs</th><th>Quelle</th></tr></thead>
         <tbody>
           {% for u in f.upgradable %}
-          <tr data-row="{{ u.name|lower }}">
+          <tr data-row="{{ (u.name ~ ' ' ~ (u.cves or [])|join(' '))|lower }}">
             <td class="font-medium">{{ u.name }}{% if u.security %} <span class="chip chip-rose ml-1">{{ icon("shield", "size-3") }} Sicherheit</span>{% endif %}</td>
             <td class="font-mono text-xs text-zinc-500">{{ u["from"] or "neu" }}</td>
             <td class="font-mono text-xs text-emerald-600 dark:text-emerald-400">{{ u.to }}</td>
+            <td><div class="flex flex-wrap gap-1">{{ cves(u) }}</div></td>
             <td class="text-xs text-zinc-500">{{ u.source }}</td>
           </tr>
           {% endfor %}
@@ -316,6 +318,28 @@
     </div>
     {% else %}
     <div class="empty"><p>Noch keine Benutzerliste – „Inventar aktualisieren“ ausführen.</p></div>
+    {% endif %}
+  </div>
+  <div data-panel="hist" hidden>
+    {% if changes %}
+    <div class="max-h-[32rem] overflow-auto">
+      <table class="table">
+        <thead class="sticky top-0 bg-white dark:bg-zinc-900"><tr><th>Zeit</th><th>Paket</th><th>Vorher</th><th>Nachher</th></tr></thead>
+        <tbody>
+          {% for c in changes %}
+          <tr data-row="{{ c.name|lower }}">
+            <td class="whitespace-nowrap text-xs text-zinc-500">{% if c.action_id %}<a href="/actions/{{ c.action_id }}" class="hover:underline">{{ ts(c.ts) }}</a>{% else %}{{ ts(c.ts) }}{% endif %}</td>
+            <td class="font-medium">{{ c.name }}</td>
+            <td class="font-mono text-xs text-zinc-500">{{ c.old_version or "" }}{% if not c.old_version %}<span class="chip chip-emerald">neu installiert</span>{% endif %}</td>
+            <td class="font-mono text-xs">{{ c.new_version or "" }}{% if not c.new_version %}<span class="chip chip-rose">entfernt</span>{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if changes|length >= 500 %}<p class="px-5 py-3 text-xs text-zinc-500">Nur die letzten 500 Änderungen.</p>{% endif %}
+    {% else %}
+    <div class="empty"><p>Noch keine Änderungen erfasst – der Verlauf beginnt mit dem zweiten Inventar.</p></div>
     {% endif %}
   </div>
   <div class="empty hidden" data-nomatch><p>Nichts gefunden.</p></div>
