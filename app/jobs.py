@@ -90,6 +90,49 @@ def set_status(action_id: int, status: str, exit_code: int | None = None):
               [r[0] for r in db.q("SELECT device_id FROM actions WHERE status='waiting_input'")])
 
 
+# Follow-up inventory after an upgrade or reboot. Waits on the SSH port (TCP only, no login attempts), so the
+# inventory does not fail while services restart or the host boots and leave the device marked as failed.
+POLL, SETTLE = 5, 10        # seconds between port checks; grace after the port opens (sshd may not take logins yet)
+DOWN_WAIT, UP_WAIT = 180, 900  # reboot: how long to wait for the host to go down, then to come back
+_followups: set = set()     # references, so pending tasks are not garbage-collected
+
+
+async def _port_open(host: str, port: int) -> bool:
+    try:
+        _, w = await asyncio.wait_for(asyncio.open_connection(host, port), POLL)
+        w.close()
+        return True
+    except (OSError, asyncio.TimeoutError):
+        return False
+
+
+async def _wait_port(host: str, port: int, up: bool, timeout: float) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if await _port_open(host, port) == up:
+            return True
+        await asyncio.sleep(POLL)
+    return False
+
+
+async def _follow_up(dev: dict, reboot: bool):
+    if reboot:
+        await _wait_port(dev["host"], dev["port"], up=False, timeout=DOWN_WAIT)
+    await asyncio.sleep(SETTLE)
+    # even if the host stays unreachable, the inventory then runs and shows that truthfully
+    await _wait_port(dev["host"], dev["port"], up=True, timeout=UP_WAIT)
+    await asyncio.sleep(SETTLE)
+    if db.q1("SELECT 1 FROM devices WHERE id=?", dev["id"]) and dev["id"] not in active_device_ids():
+        start(dev["id"], "inventory", None, "system")
+
+
+def follow_up(aid: int, dev: dict, reboot: bool):
+    log(aid, "sys", "Inventar folgt, sobald das Gerät wieder per SSH erreichbar ist.")
+    task = asyncio.create_task(_follow_up(dev, reboot))
+    _followups.add(task)
+    task.add_done_callback(_followups.discard)
+
+
 def start(device_id: int, kind: str, command: str | None, username: str, batch: str | None = None) -> int:
     dev = db.q1("SELECT * FROM devices WHERE id=?", device_id)
     if not dev:
@@ -191,14 +234,16 @@ async def _run(aid: int, dev: dict, kind: str, command: str, queue: asyncio.Queu
             update_service(dev["id"], svc)
         if kind == "account" and (accounts := inventory.account_state("".join(output))) is not None:
             patch_facts(dev["id"], {"accounts": accounts})
-        if kind == "upgrade" and code == 0 and db.q1("SELECT 1 FROM devices WHERE id=?", dev["id"]):
-            start(dev["id"], "inventory", None, "system")
+        if kind == "upgrade" and code == 0 or kind == "reboot":
+            follow_up(aid, dev, reboot=kind == "reboot")
     except asyncio.CancelledError:
         log(aid, "sys", "Aktion abgebrochen.")
         set_status(aid, "failed")
     except (ssh.SSHError, asyncssh.Error, OSError, asyncio.TimeoutError, ValueError) as e:
         log(aid, "sys", f"Fehler: {e}")
         set_status(aid, "failed")
+        if kind == "reboot":  # usually the host went down before the command could report back
+            follow_up(aid, dev, reboot=True)
     except Exception as e:  # never leave an action stuck in "running"
         log(aid, "sys", f"Interner Fehler: {type(e).__name__}: {e}")
         set_status(aid, "failed")

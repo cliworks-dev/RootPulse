@@ -394,6 +394,38 @@ def test_cvss_dashboard():
     db.x("DELETE FROM devices WHERE id=?", did)
 
 
+def test_follow_up_inventory():
+    import asyncio
+    from app import jobs
+    did = db.x("INSERT INTO devices(name, host, port, username, password_enc, root_username, root_password_enc, "
+               "created) VALUES ('fu-host', '127.0.0.1', 0, '', '', 'root', '', 0)")
+    started = []
+    orig = (jobs.POLL, jobs.SETTLE, jobs.start)
+    jobs.POLL, jobs.SETTLE = 0.05, 0
+    jobs.start = lambda device_id, kind, *a: started.append((device_id, kind))
+
+    async def scenario():
+        srv = await asyncio.start_server(lambda r, w: w.close(), "127.0.0.1", 0)
+        port = srv.sockets[0].getsockname()[1]
+        dev = {"id": did, "host": "127.0.0.1", "port": port}
+        task = asyncio.create_task(jobs._follow_up(dev, reboot=True))
+        await asyncio.sleep(0.3)
+        assert not started, "must wait until the host went down and came back"
+        srv.close()
+        await srv.wait_closed()
+        await asyncio.sleep(0.3)
+        assert not started, "host is down"
+        srv = await asyncio.start_server(lambda r, w: w.close(), "127.0.0.1", port)
+        await asyncio.wait_for(task, 5)
+        srv.close()
+        assert started == [(did, "inventory")]
+    try:
+        asyncio.run(scenario())
+    finally:
+        jobs.POLL, jobs.SETTLE, jobs.start = orig
+        db.x("DELETE FROM devices WHERE id=?", did)
+
+
 def test_totp():
     import time
     from fastapi.testclient import TestClient
