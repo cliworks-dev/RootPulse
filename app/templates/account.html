@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon, field with context %}
+{% block title %}Mein Konto{% endblock %}
+{% block content %}
+<div>
+  <h1 class="page-title">Mein Konto</h1>
+  <p class="page-sub">Angemeldet als <b>{{ user.username }}</b>{% if user.source == "ldap" %} (LDAP){% endif %}.</p>
+</div>
+
+<section class="card mt-8 max-w-2xl p-6">
+  <h2 class="flex items-center gap-2 font-semibold">{{ icon("shield") }} Zwei-Faktor-Anmeldung
+    {% if enabled %}<span class="chip chip-emerald">aktiv</span>{% else %}<span class="chip">aus</span>{% endif %}</h2>
+  {% if user.source == "ldap" %}
+  <p class="mt-2 text-sm text-zinc-500">LDAP-Konten melden sich über das Verzeichnis an; die Zwei-Faktor-Anmeldung gibt es nur für lokale Benutzer.</p>
+  {% elif enabled %}
+  <p class="mt-2 text-sm text-zinc-500">Bei jeder Anmeldung wird nach dem Passwort ein Code aus deiner Authenticator-App abgefragt. Zum Abschalten einen aktuellen Code eingeben.</p>
+  <form method="post" action="/account/totp/disable" class="mt-5 flex flex-wrap items-end gap-3">
+    <div class="w-40">{{ field("Code", "code", required=True, placeholder="123456", attrs='inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" autocomplete="one-time-code"') }}</div>
+    <button class="btn btn-ghost text-rose-500">{{ icon("x") }} Deaktivieren</button>
+  </form>
+  {% else %}
+  <ol class="mt-3 list-decimal space-y-2 pl-5 text-sm text-zinc-500">
+    <li>In der Authenticator-App (z.B. Microsoft/Google Authenticator, 2FAS, Bitwarden) ein Konto manuell hinzufügen – oder auf dem Telefon <a href="{{ uri }}" class="text-indigo-500 hover:underline">diesen Link öffnen</a>.</li>
+    <li>Schlüssel eingeben (zeitbasiert, 6 Ziffern, 30 s):
+      <div class="mt-1.5 select-all rounded-lg bg-zinc-500/10 px-3 py-2 font-mono text-base tracking-wider text-zinc-800 dark:text-zinc-100">{% for i in range(0, secret|length, 4) %}{{ secret[i:i+4] }} {% endfor %}</div>
+    </li>
+    <li>Den angezeigten Code hier bestätigen.</li>
+  </ol>
+  <form method="post" action="/account/totp" class="mt-5 flex flex-wrap items-end gap-3">
+    <div class="w-40">{{ field("Code", "code", required=True, placeholder="123456", attrs='inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" autocomplete="one-time-code"') }}</div>
+    <button class="btn btn-primary">{{ icon("check") }} Aktivieren</button>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

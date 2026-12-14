@@ -164,6 +164,8 @@ def init():
     _add_column("users", "ldap_role_ids", "TEXT NOT NULL DEFAULT '[]'")
     _add_column("users", "last_login", "REAL")
     _add_column("users", "disabled", "INTEGER NOT NULL DEFAULT 0")
+    _add_column("users", "totp_enc", "TEXT NOT NULL DEFAULT ''")  # Fernet-encrypted base32 secret, '' = no 2FA
+    _add_column("users", "totp_last", "INTEGER NOT NULL DEFAULT 0")  # last accepted time step (replay guard)
 
 
 def q(sql, *args):

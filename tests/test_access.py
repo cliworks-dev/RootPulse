@@ -353,6 +353,54 @@ def test_backup_restore():
         assert c.get("/backup").status_code == 200
 
 
+def test_totp():
+    import time
+    from fastapi.testclient import TestClient
+    from app import main
+    # RFC 6238 appendix B (SHA-1, truncated to 6 digits)
+    rfc = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+    assert crypto.totp_at(rfc, 59 // 30) == "287082" and crypto.totp_at(rfc, 1111111109 // 30) == "081804"
+    assert crypto.totp_verify(rfc, "287 082", now=59) == 1 and crypto.totp_verify(rfc, "287082", last=1, now=59) is None
+
+    uid = db.x("INSERT INTO users(username, pw_hash, created) VALUES ('mfa', ?, 0)", crypto.hash_pw("mfa-password"))
+    login = {"username": "mfa", "password": "mfa-password"}
+    code = lambda secret, d=0: crypto.totp_at(secret, int(time.time() // 30) + d)  # noqa: E731
+    with TestClient(main.app) as c:
+        assert c.post("/login", data=login).url.path == "/"
+        page = c.get("/account").text
+        secret = page.split("secret=")[1].split("&")[0]
+        assert c.post("/account/totp", data={"code": "000000" if code(secret) != "000000" else "111111"}).url.path \
+            == "/account" and not db.q1("SELECT totp_enc FROM users WHERE id=?", uid)[0]
+        c.post("/account/totp", data={"code": code(secret)})
+        assert crypto.decrypt(db.q1("SELECT totp_enc FROM users WHERE id=?", uid)[0]) == secret
+
+        c.post("/logout")
+        assert c.post("/login", data=login).url.path == "/login/totp"
+        assert c.get("/", follow_redirects=False).headers["location"] == "/login", "no access before the 2nd factor"
+        assert c.post("/login/totp", data={"code": code(secret, 1)}).url.path == "/login", "pending login was dropped"
+        assert c.post("/login", data=login).url.path == "/login/totp"
+        assert c.post("/login/totp", data={"code": code(secret)}).url.path == "/login/totp", "code was used already"
+        assert c.post("/login/totp", data={"code": code(secret, 1)}).url.path == "/"
+
+        c.post("/logout")
+        db.x("UPDATE users SET totp_last=0 WHERE id=?", uid)
+        c.post("/login", data=login)
+        for _ in range(main.MFA_MAX_FAILS):
+            c.post("/login/totp", data={"code": "abcdef"})
+        assert c.post("/login/totp", data={"code": code(secret)}).url.path == "/login/totp", "locked after failures"
+        main._mfa_fails.clear()
+
+        # admin reset (lost phone): password alone is enough again
+        c.post("/logout")
+        admin_role = db.q1("SELECT id FROM roles WHERE builtin=1")[0]
+        aid = db.x("INSERT INTO users(username, pw_hash, created) VALUES ('mfa-admin', ?, 0)", crypto.hash_pw("adm-password"))
+        db.x("INSERT INTO user_roles(user_id, role_id) VALUES (?,?)", aid, admin_role)
+        assert c.post("/login", data={"username": "mfa-admin", "password": "adm-password"}).url.path == "/"
+        c.post(f"/users/{uid}", data={"reset_totp": "1"})
+        c.post("/logout")
+        assert c.post("/login", data=login).url.path == "/"
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

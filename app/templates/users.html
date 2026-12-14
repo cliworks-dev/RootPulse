@@ -34,7 +34,7 @@
             <div class="flex items-center gap-3">
               <span class="grid size-9 place-items-center rounded-full bg-gradient-to-br from-indigo-500/20 to-fuchsia-500/20 text-xs font-semibold uppercase text-indigo-600 dark:text-indigo-300">{{ u.username[:2] }}</span>
               <div class="min-w-0">
-                <div class="font-medium">{{ u.username }}{% if u.id == user.id %} <span class="chip chip-sky ml-1">Du</span>{% endif %}{% if u.disabled %} <span class="chip chip-rose ml-1">{{ icon("lock", "size-3") }} gesperrt</span>{% endif %}</div>
+                <div class="font-medium">{{ u.username }}{% if u.id == user.id %} <span class="chip chip-sky ml-1">Du</span>{% endif %}{% if u.disabled %} <span class="chip chip-rose ml-1">{{ icon("lock", "size-3") }} gesperrt</span>{% endif %}{% if u.totp_enc %} <span class="chip chip-emerald ml-1" title="Zwei-Faktor-Anmeldung aktiv">{{ icon("shield", "size-3") }} 2FA</span>{% endif %}</div>
                 {% if u.display_name %}<div class="text-xs text-zinc-500">{{ u.display_name }}</div>{% endif %}
               </div>
             </div>
@@ -78,6 +78,7 @@
     <p class="text-xs text-zinc-500">Zusätzlich gelten die Rollen aus den LDAP-Gruppen{% if u.ldap_roles %}: {% for rid in u.ldap_roles if rid in role_names %}{{ role_names[rid] }}{{ ", " if not loop.last }}{% endfor %}{% endif %}.</p>
     {% else %}
     {{ field("Neues Passwort", "password", type="password", placeholder="leer = unverändert", attrs='minlength="8" autocomplete="new-password"') }}
+    {% if u.totp_enc %}{{ check_row("reset_totp", 1, "Zwei-Faktor-Anmeldung zurücksetzen", False, "– z.B. bei verlorenem Telefon; danach Anmeldung nur mit Passwort") }}{% endif %}
     {% endif %}
     {% if u.id != user.id %}{{ check_row("disabled", 1, "Benutzer sperren", u.disabled, "– Anmeldung und laufende Sitzungen werden blockiert") }}{% endif %}
     <div class="flex justify-end gap-2">

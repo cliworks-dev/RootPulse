@@ -10,7 +10,7 @@ import time
 from datetime import datetime
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from cryptography.fernet import InvalidToken
 from fastapi import Depends, FastAPI, File, Form, Request, UploadFile, WebSocket
@@ -201,11 +201,63 @@ async def login(request: Request, username: str = Form(...), password: str = For
     if not uid:
         flash(request, "Benutzername oder Passwort falsch – oder kein Zugriff freigegeben.", "error")
         return back("/login")
+    request.session.clear()
+    if u and u["totp_enc"]:  # password ok, second factor still missing: no "uid" in the session yet
+        request.session.update(mfa_uid=uid, mfa_at=time.time(), epoch=session_epoch())
+        return back("/login/totp")
+    return _finish_login(request, uid)
+
+
+def _finish_login(request: Request, uid: int):
     db.x("UPDATE users SET last_login=? WHERE id=?", time.time(), uid)
     request.session.clear()
     request.session["uid"] = uid
     request.session["epoch"] = session_epoch()
     return back("/")
+
+
+# ponytail: in-memory, per process; resets on restart. Limits guessing after a leaked password.
+_mfa_fails: dict[int, list[float]] = {}
+MFA_MAX_FAILS, MFA_WINDOW = 5, 300
+
+
+def _mfa_pending(request: Request):
+    """The user row waiting for its second factor, or None if the pending login expired or is invalid."""
+    s = request.session
+    if not s.get("mfa_uid") or time.time() - s.get("mfa_at", 0) > MFA_WINDOW or s.get("epoch", "") != session_epoch():
+        return None
+    u = db.q1("SELECT * FROM users WHERE id=? AND source='local' AND disabled=0", s["mfa_uid"])
+    return u if u and u["totp_enc"] else None
+
+
+@app.get("/login/totp")
+async def login_totp_page(request: Request):
+    if not _mfa_pending(request):
+        request.session.clear()
+        return back("/login")
+    return render(request, "login.html", totp=True)
+
+
+@app.post("/login/totp")
+async def login_totp(request: Request, code: str = Form(...)):
+    u = _mfa_pending(request)
+    if not u:
+        request.session.clear()
+        flash(request, "Anmeldung abgelaufen – bitte erneut anmelden.", "error")
+        return back("/login")
+    now = time.time()
+    fails = _mfa_fails[u["id"]] = [t for t in _mfa_fails.get(u["id"], []) if now - t < MFA_WINDOW]
+    step = None if len(fails) >= MFA_MAX_FAILS else \
+        crypto.totp_verify(crypto.decrypt(u["totp_enc"]), code, u["totp_last"])
+    if step is None:
+        fails.append(now)
+        print(f"2FA-Code für „{u['username']}“ abgelehnt.", flush=True)
+        flash(request, "Zu viele Fehlversuche – bitte einige Minuten warten." if len(fails) > MFA_MAX_FAILS
+              else "Code ungültig.", "error")
+        return back("/login/totp")
+    _mfa_fails.pop(u["id"], None)
+    db.x("UPDATE users SET totp_last=? WHERE id=?", step, u["id"])
+    return _finish_login(request, u["id"])
 
 
 async def ldap_login(username: str, password: str) -> int | None:
@@ -241,6 +293,44 @@ async def ldap_login(username: str, password: str) -> int | None:
 async def logout(request: Request):
     request.session.clear()
     return back("/login")
+
+
+# ---------- own account (2FA) ----------
+
+@app.get("/account")
+async def account_page(request: Request, user=Depends(current_user)):
+    u = db.q1("SELECT totp_enc FROM users WHERE id=?", user["id"])
+    secret = None
+    if user["source"] == "local" and not u["totp_enc"]:
+        # the new secret waits in the (signed) session until a code from the app confirms it
+        secret = request.session.setdefault("totp_new", crypto.totp_secret())
+    uri = secret and ("otpauth://totp/RootPulse:" + quote(user["username"]) +
+                      f"?secret={secret}&issuer=RootPulse")
+    return render(request, "account.html", user, enabled=bool(u["totp_enc"]), secret=secret, uri=uri)
+
+
+@app.post("/account/totp")
+async def account_totp_enable(request: Request, user=Depends(current_user), code: str = Form(...)):
+    secret = request.session.get("totp_new")
+    step = secret and user["source"] == "local" and crypto.totp_verify(secret, code)
+    if not step:
+        flash(request, "Code ungültig – Uhrzeit von Telefon und Server prüfen.", "error")
+        return back("/account")
+    db.x("UPDATE users SET totp_enc=?, totp_last=? WHERE id=?", crypto.encrypt(secret), step, user["id"])
+    request.session.pop("totp_new", None)
+    flash(request, "Zwei-Faktor-Anmeldung aktiviert.")
+    return back("/account")
+
+
+@app.post("/account/totp/disable")
+async def account_totp_disable(request: Request, user=Depends(current_user), code: str = Form(...)):
+    u = db.q1("SELECT totp_enc, totp_last FROM users WHERE id=?", user["id"])
+    if not u["totp_enc"] or crypto.totp_verify(crypto.decrypt(u["totp_enc"]), code, u["totp_last"]) is None:
+        flash(request, "Code ungültig.", "error")
+        return back("/account")
+    db.x("UPDATE users SET totp_enc='', totp_last=0 WHERE id=?", user["id"])
+    flash(request, "Zwei-Faktor-Anmeldung deaktiviert.")
+    return back("/account")
 
 
 # ---------- dashboard ----------
@@ -760,7 +850,8 @@ async def user_create(request: Request, user=Depends(require("users.manage")), s
 
 @app.post("/users/{uid}")
 async def user_update(request: Request, uid: int, user=Depends(require("users.manage")),
-                      role_ids: list[int] = Form([]), disabled: bool = Form(False), password: str = Form("")):
+                      role_ids: list[int] = Form([]), disabled: bool = Form(False), password: str = Form(""),
+                      reset_totp: bool = Form(False)):
     u = db.q1("SELECT * FROM users WHERE id=?", uid)
     if not u:
         return back("/users")
@@ -776,6 +867,8 @@ async def user_update(request: Request, uid: int, user=Depends(require("users.ma
             db.x("UPDATE users SET disabled=? WHERE id=?", int(disabled), uid)
             if password:
                 db.x("UPDATE users SET pw_hash=? WHERE id=?", crypto.hash_pw(password), uid)
+            if reset_totp:  # lost phone: the user signs in with the password alone and sets up 2FA again
+                db.x("UPDATE users SET totp_enc='', totp_last=0 WHERE id=?", uid)
     except ValueError as e:
         flash(request, str(e), "error")
         return back("/users")
