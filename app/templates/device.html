@@ -337,9 +337,9 @@
         </tbody>
       </table>
     </div>
-    <p class="px-5 py-3 text-xs text-zinc-500">Bekannte Sicherheitslücken, für die die Distribution noch kein Update anbietet (Debian Security Tracker, Ubuntu bzw. Red Hat OVAL – für Rocky und Alma gelten die RHEL-Daten; täglich abgeglichen).</p>
+    <p class="px-5 py-3 text-xs text-zinc-500">Bekannte Sicherheitslücken, für die die Distribution noch kein Update anbietet (Debian Security Tracker, Ubuntu bzw. Red Hat – für Rocky und Alma gelten die RHEL-Daten; täglich abgeglichen).</p>
     {% else %}
-    <div class="empty"><p>{{ "Keine bekannten Lücken ohne Update." if vulns_supported and d.vulns_checked else "Noch nicht abgeglichen – erfolgt automatisch nach dem Inventar." if vulns_supported else "Für dieses System nicht verfügbar (Debian, Ubuntu, RHEL/Rocky/Alma 8 und 9)." }}</p></div>
+    <div class="empty"><p>{{ "Keine bekannten Lücken ohne Update." if vulns_supported and d.vulns_checked else "Noch nicht abgeglichen – erfolgt automatisch nach dem Inventar (bei RHEL 10 dauert der allererste Abgleich einige Stunden)." if vulns_supported else "Für dieses System nicht verfügbar (Debian, Ubuntu, RHEL/Rocky/Alma 8–10)." }}</p></div>
     {% endif %}
   </div>
   <div data-panel="hist" hidden>

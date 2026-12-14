@@ -14,9 +14,10 @@ Sicherheits-Updates zeigen die behobenen CVEs. Ihre CVSS-Bewertung holt RootPuls
 gehen nur CVE-Nummern raus, keine Hostnamen oder Paketlisten. Lücken der Stufe Hoch/Kritisch erscheinen als Warnung im Dashboard.
 Ohne API-Schlüssel erlaubt die NVD nur wenige Abfragen pro Minute; mit `ROOTPULSE_NVD_API_KEY`
 ([kostenlos beantragen](https://nvd.nist.gov/developers/request-an-api-key)) geht es etwa zehnmal schneller.
-Bekannte Lücken **ohne** verfügbares Update (Debian, Ubuntu, RHEL/Rocky/Alma 8 und 9) gleicht RootPulse täglich lokal ab: Es lädt dafür die
+Bekannte Lücken **ohne** verfügbares Update (Debian, Ubuntu, RHEL/Rocky/Alma 8–10) gleicht RootPulse täglich lokal ab: Es lädt dafür die
 Sicherheitsdaten der Distribution (security-tracker.debian.org, security-metadata.canonical.com bzw. security.access.redhat.com) je Release herunter –
-nach außen geht nur der Release-Name. Zu sehen unter *Pakete → Lücken ohne Update*, im Geräte-Tab und im Dashboard.
+nach außen geht nur der Release-Name. Für RHEL 10 gibt es keine solche Datei; dort fragt RootPulse Red Hats
+Sicherheits-API je CVE ab (nur CVE-Nummern; der erste Abgleich dauert einige Stunden, danach nur Änderungen). Zu sehen unter *Pakete → Lücken ohne Update*, im Geräte-Tab und im Dashboard.
 RHEL/CentOS 7 (nur `yum`) wird nicht unterstützt.
 Jeder Befehl und jede Ausgabe landet im **Aktionslog**; stellt ein Gerät eine Rückfrage (z.B. dpkg-Conffile-Konflikt),
 wird die Aktion als **„Wartet auf Eingabe“** markiert und kann im Web-UI beantwortet werden.

@@ -447,7 +447,7 @@ def test_open_vulns():
         == [("lame", "3.100-12.el9", "lame", "CVE-2099-3000", "high")], "grouped by source package"
     assert secdata.feed_key({"os_id": "rocky", "os_version": "9.4"}) == "rhel/9"
     assert secdata.feed_key({"os_id": "almalinux", "os_version": "8.10"}) == "rhel/8"
-    assert secdata.feed_key({"os_id": "rhel", "os_version": "10.0"}) is None, "no unpatched OVAL for RHEL 10"
+    assert secdata.feed_key({"os_id": "rhel", "os_version": "10.0"}) == "rhel/10"
     feed = secdata.parse_debian(deb)
     assert secdata.feed_key({"os_id": "debian", "os_codename": "trixie"}) == "debian/trixie"
     assert secdata.feed_key({"os_id": "fedora", "os_version": "40"}) is None
@@ -491,6 +491,48 @@ def test_open_vulns():
         db.x("UPDATE device_packages SET version='3.7' WHERE device_id=? AND name='libssl3'", did)
         assert "CVE-2099-1000" not in c.get("/packages?pending=open").text
     db.x("DELETE FROM devices WHERE id=?", did)
+
+
+def test_rh10_sync():
+    import asyncio
+    import httpx
+    from app import secdata
+    secdata.RH_DELAY = 0
+    records = {"CVE-2099-4000": {"threat_severity": "Important", "package_state": [
+        {"product_name": "Red Hat Enterprise Linux 10", "fix_state": "Fix deferred", "package_name": "lame"},
+        {"product_name": "Red Hat Enterprise Linux 10", "fix_state": "Not affected", "package_name": "x"},
+        {"product_name": "Red Hat Enterprise Linux 10", "fix_state": "Affected", "package_name": "rhel10/foo-flatpak"},
+        {"product_name": "Red Hat Enterprise Linux 9", "fix_state": "Affected", "package_name": "y"}]},
+        "CVE-2099-4001": {"threat_severity": "Low"}}
+    calls = []
+
+    class Client:
+        async def get(self, url, params=None):
+            calls.append(url)
+            req = httpx.Request("GET", url)
+            if url.endswith("/cve.json"):
+                return httpx.Response(200, json=[{"CVE": c} for c in records], request=req)
+            if url == secdata.VEX_CHANGES:
+                return httpx.Response(200, request=req, text='"2099/cve-2099-4001.json","2099-01-02T00:00:00+00:00"\n'
+                                                              '"2099/cve-2099-0001.json","2000-01-01T00:00:00+00:00"\n')
+            cve = url.rsplit("/", 1)[-1].removesuffix(".json")
+            return httpx.Response(200, json=records[cve], request=req) if cve in records else \
+                httpx.Response(404, request=req)
+
+    assert secdata.rh10_feed() is None, "nothing mirrored yet"
+    asyncio.run(secdata.rh_sync(Client()))
+    assert secdata.rh10_feed() == {"lame": [("CVE-2099-4000", "high", None)]}
+    assert secdata.match("rhel", secdata.rh10_feed(), [("lame-libs", "3.100-1.el10", "lame", "3.100-1.el10")]) == \
+        [("lame-libs", "3.100-1.el10", "lame", "CVE-2099-4000", "high")], "matched by source package"
+    calls.clear()
+    records["CVE-2099-4001"]["package_state"] = [{"product_name": "Red Hat Enterprise Linux 10", "fix_state": "Affected",
+                                                  "package_name": "curl"}]
+    asyncio.run(secdata.rh_sync(Client()))
+    assert calls == [secdata.VEX_CHANGES, f"{secdata.HYDRA}/cve/CVE-2099-4001.json"], "only changes after the mark"
+    assert secdata.rh10_feed()["curl"] == [("CVE-2099-4001", "low", None)]
+    assert db.q1("SELECT value FROM settings WHERE key='rh10_changes'")[0] == "2099-01-02T00:00:00+00:00"
+    db.x("DELETE FROM rh_cves")
+    db.x("DELETE FROM settings WHERE key='rh10_changes'")
 
 
 def test_follow_up_inventory():

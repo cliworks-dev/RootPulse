@@ -1,7 +1,9 @@
 """Known vulnerabilities without a fix in the distribution, matched against the stored package lists.
 The distro's security data is downloaded once per release and compared locally: only the release name
 leaves RootPulse. Debian: the security tracker's debsecan feed. Ubuntu: the CVE OVAL file. RHEL and its
-rebuilds Rocky/Alma (same package names): Red Hat's OVAL "including unpatched" per major release (8, 9).
+rebuilds Rocky/Alma (same package names): Red Hat's OVAL "including unpatched" per major release (8, 9);
+RHEL 10 has no OVAL, so `rh_loop` mirrors the package states from Red Hat's security data API per CVE
+(only CVE ids leave RootPulse) into `rh_cves`.
 Updates that fix a CVE are not listed here; they appear as pending updates with their CVEs."""
 import asyncio
 import bz2
@@ -21,7 +23,12 @@ FEEDS = {
     "rhel": "https://security.access.redhat.com/data/oval/v2/RHEL{0}/rhel-{0}-including-unpatched.oval.xml.bz2",
 }
 RHEL_LIKE = ("rhel", "rocky", "almalinux")
-RHEL_MAJORS = ("8", "9")  # ponytail: RHEL 10 has no unpatched OVAL (CSAF/VEX only), add a VEX parser if needed
+RHEL_MAJORS = ("8", "9", "10")
+HYDRA = "https://access.redhat.com/hydra/rest/securitydata"
+VEX_CHANGES = "https://security.access.redhat.com/data/csaf/v2/vex/changes.csv"
+RH10 = "Red Hat Enterprise Linux 10"
+RH_OPEN = {"Affected", "Fix deferred", "Will not fix", "Out of support scope", "Under investigation"}
+RH_DELAY = 0.3
 RH_SEVERITY = {"Critical": "critical", "Important": "high", "Moderate": "medium", "Low": "low"}
 REFRESH, RETRY = 86400, 3600
 URGENCY = {"L": "low", "M": "medium", "H": "high"}  # debsecan flag -> distro rating (cvss.DISTRO)
@@ -125,8 +132,10 @@ def match(kind: str, feed: dict, packages: list) -> list:
     one row per source package and CVE, `package` is the first affected binary (to notice a later upgrade)."""
     found: dict[tuple, tuple] = {}
     for name, version, source, src_ver in sorted(packages):
-        if kind != "debian":  # binary name lists, no version: no fix released for any version
-            hits = [(cve, prio, src or source or name) for cve, prio, src in feed.get(name, [])]
+        if kind != "debian":  # name lists, no version: no fix released for any version. Red Hat's API names
+            # source packages, its OVAL binary ones
+            hits = [(cve, prio, src or source or name) for key in {name, source or name}
+                    for cve, prio, src in feed.get(key, [])]
         else:  # debsecan's is_vulnerable
             source, src_ver = source or name, src_ver or version
             hits = []
@@ -161,10 +170,14 @@ async def refresh():
         _tried[key] = time.time()
         kind, release = key.split("/")
         try:
-            async with httpx.AsyncClient(timeout=120, verify=trust.ssl_context(), follow_redirects=True) as c:
-                r = await c.get(FEEDS[kind].format(release))
-                r.raise_for_status()
-            feed = await asyncio.to_thread(PARSERS[kind], r.content)
+            if key == "rhel/10":
+                if not (feed := rh10_feed()):
+                    continue  # rh_loop has not mirrored everything yet
+            else:
+                async with httpx.AsyncClient(timeout=120, verify=trust.ssl_context(), follow_redirects=True) as c:
+                    r = await c.get(FEEDS[kind].format(release))
+                    r.raise_for_status()
+                feed = await asyncio.to_thread(PARSERS[kind], r.content)
         except (httpx.HTTPError, ValueError, OSError, EOFError, ET.ParseError) as e:
             print(f"Sicherheitsdaten {key} nicht geladen: {e or type(e).__name__}", flush=True)
             continue
@@ -205,6 +218,75 @@ def open_vulns(device_ids: list | None = None) -> dict[int, list]:
 
 
 RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "negligible": 4}
+
+
+def rh_parse(data: dict) -> tuple[str, list]:
+    """Red Hat API CVE record -> (severity, source packages without a fix in RHEL 10)."""
+    pkgs = {p["package_name"] for p in data.get("package_state") or []
+            if p.get("product_name") == RH10 and p.get("fix_state") in RH_OPEN and "/" not in p["package_name"]}
+    return RH_SEVERITY.get(data.get("threat_severity") or "", ""), sorted(pkgs)
+
+
+def rh10_feed() -> dict | None:
+    """source package -> [(cve, severity, None)], or None while CVEs are still waiting to be fetched."""
+    if not db.q1("SELECT 1 FROM rh_cves") or db.q1("SELECT 1 FROM rh_cves WHERE fetched IS NULL"):
+        return None
+    out: dict[str, list] = {}
+    for r in db.q("SELECT id, severity, packages FROM rh_cves WHERE packages != '[]'"):
+        for p in json.loads(r["packages"]):
+            out.setdefault(p, []).append((r["id"], r["severity"], None))
+    return out
+
+
+async def rh_sync(c: httpx.AsyncClient):
+    """First run: every CVE the API lists for RHEL 10 (~25,000). Later: the CVEs in Red Hat's VEX change log since
+    the last sync. Queued as fetched=NULL, so an interrupted run continues where it stopped."""
+    mark = db.q1("SELECT value FROM settings WHERE key='rh10_changes'")
+    if not mark:
+        ids, page = [], 1
+        while True:
+            r = await c.get(f"{HYDRA}/cve.json", params={"product": RH10, "per_page": 1000, "page": page})
+            r.raise_for_status()
+            ids += [x["CVE"] for x in r.json()]
+            if len(r.json()) < 1000:
+                break
+            page += 1
+        since = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() - 86400))
+    else:
+        r = await c.get(VEX_CHANGES)
+        r.raise_for_status()
+        ids, since = [], mark["value"]
+        for line in r.text.splitlines():
+            path, _, ts = line.replace('"', "").partition(",")
+            if ts > mark["value"]:
+                ids.append(path.rsplit("/", 1)[-1].removesuffix(".json").upper())
+                since = max(since, ts)
+    db.conn.executemany("INSERT INTO rh_cves(id) VALUES (?) ON CONFLICT(id) DO UPDATE SET fetched=NULL",
+                        [(i,) for i in ids if i.startswith("CVE-")])
+    db.x("INSERT OR REPLACE INTO settings(key, value) VALUES ('rh10_changes', ?)", since)
+    for (cve,) in db.q("SELECT id FROM rh_cves WHERE fetched IS NULL ORDER BY id DESC"):
+        r = await c.get(f"{HYDRA}/cve/{cve}.json")
+        if r.status_code == 404:  # withdrawn or not yet published
+            sev, pkgs = "", []
+        else:
+            r.raise_for_status()
+            sev, pkgs = rh_parse(r.json())
+        db.x("UPDATE rh_cves SET severity=?, packages=?, fetched=? WHERE id=?", sev, json.dumps(pkgs), time.time(), cve)
+        await asyncio.sleep(RH_DELAY)
+
+
+async def rh_loop():
+    """Mirrors RHEL 10 package states every 6 hours, only while a RHEL 10 (Rocky, Alma) device exists."""
+    await asyncio.sleep(90)
+    while True:
+        if any(feed_key(json.loads(f or "{}")) == "rhel/10" for (f,) in db.q("SELECT facts_json FROM devices")):
+            try:
+                async with httpx.AsyncClient(timeout=60, verify=trust.ssl_context(), follow_redirects=True,
+                                             headers={"User-Agent": "RootPulse"}) as c:
+                    await rh_sync(c)
+            except (httpx.HTTPError, ValueError) as e:  # 403/429 included: continue in the next round
+                print(f"Red-Hat-Sicherheitsdaten (RHEL 10) unvollständig: {e or type(e).__name__}", flush=True)
+        await asyncio.sleep(6 * 3600)
 
 
 async def loop():

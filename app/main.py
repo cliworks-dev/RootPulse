@@ -45,7 +45,8 @@ templates.env.filters["bytes"] = _bytes
 async def lifespan(app):
     prepare_db()
     tasks = [asyncio.create_task(updater.check_loop()), asyncio.create_task(scheduler.loop(run_schedule)),
-             asyncio.create_task(cvss.loop()), asyncio.create_task(secdata.loop())]
+             asyncio.create_task(cvss.loop()), asyncio.create_task(secdata.loop()),
+             asyncio.create_task(secdata.rh_loop())]
     yield
     for t in tasks:
         t.cancel()

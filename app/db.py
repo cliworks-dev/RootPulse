@@ -163,6 +163,13 @@ CREATE TABLE IF NOT EXISTS cve_scores (
     severity TEXT NOT NULL DEFAULT '',
     fetched REAL NOT NULL
 );
+-- RHEL 10: Red Hat's package states per CVE (app/secdata.rh_sync); packages = JSON list without a fix, fetched NULL = queued
+CREATE TABLE IF NOT EXISTS rh_cves (
+    id TEXT PRIMARY KEY,
+    severity TEXT NOT NULL DEFAULT '',
+    packages TEXT NOT NULL DEFAULT '[]',
+    fetched REAL
+);
 -- CVEs without a fix in the distribution, per device and source package (app/secdata.py)
 CREATE TABLE IF NOT EXISTS device_vulns (
     device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
