@@ -159,6 +159,7 @@
       <button type="button" class="tab" data-tab="inst">Installiert <span class="tab-count">{{ packages|length }}</span></button>
       <button type="button" class="tab" data-tab="svc">Dienste <span class="tab-count {{ 'bg-rose-500/15 text-rose-600 dark:text-rose-400' if f.services_failed }}" {% if f.services_failed %}title="{{ f.services_failed }} fehlgeschlagen"{% endif %}>{{ f.services_failed or (f.services or [])|length }}</span></button>
       <button type="button" class="tab" data-tab="acct">Benutzer <span class="tab-count">{{ (f.accounts or [])|length }}</span></button>
+      <button type="button" class="tab" data-tab="vuln">Lücken ohne Update <span class="tab-count">{{ vulns|length }}</span></button>
       <button type="button" class="tab" data-tab="hist">Verlauf <span class="tab-count">{{ changes|length }}</span></button>
     </div>
     <input type="search" class="input w-full py-1.5 sm:w-64" placeholder="Filtern …" data-filter aria-label="Filtern">
@@ -318,6 +319,27 @@
     </div>
     {% else %}
     <div class="empty"><p>Noch keine Benutzerliste – „Inventar aktualisieren“ ausführen.</p></div>
+    {% endif %}
+  </div>
+  <div data-panel="vuln" hidden>
+    {% if vulns %}
+    <div class="max-h-[32rem] overflow-auto">
+      <table class="table">
+        <thead class="sticky top-0 bg-white dark:bg-zinc-900"><tr><th>Quellpaket</th><th>Installiert</th><th>CVEs</th></tr></thead>
+        <tbody>
+          {% for u in vulns %}
+          <tr data-row="{{ (u.name ~ ' ' ~ u.cves|join(' '))|lower }}">
+            <td class="font-medium">{{ u.name }}</td>
+            <td class="font-mono text-xs text-zinc-500">{{ u["from"] }}</td>
+            <td><div class="flex flex-wrap gap-1">{{ cves(u, 6) }}</div></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="px-5 py-3 text-xs text-zinc-500">Bekannte Sicherheitslücken, für die die Distribution noch kein Update anbietet (Debian Security Tracker bzw. Ubuntu OVAL, täglich abgeglichen).</p>
+    {% else %}
+    <div class="empty"><p>{{ "Keine bekannten Lücken ohne Update." if vulns_supported and d.vulns_checked else "Noch nicht abgeglichen – erfolgt automatisch nach dem Inventar (Debian und Ubuntu)." if vulns_supported else "Für dieses System noch nicht verfügbar (nur Debian und Ubuntu)." }}</p></div>
     {% endif %}
   </div>
   <div data-panel="hist" hidden>

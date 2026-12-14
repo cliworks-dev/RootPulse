@@ -13,7 +13,8 @@ NVD = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 API_KEY = os.environ.get("ROOTPULSE_NVD_API_KEY", "")
 DELAY = 0.7 if API_KEY else 6.5  # NVD limits: 50 requests / 30 s with a key, 5 / 30 s without
 LEVELS = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "NONE"]
-DISTRO = {"Critical": "CRITICAL", "Important": "HIGH", "Moderate": "MEDIUM", "Low": "LOW"}  # Red Hat ratings
+DISTRO = {"Critical": "CRITICAL", "Important": "HIGH", "Moderate": "MEDIUM", "Low": "LOW",  # Red Hat ratings
+          "critical": "CRITICAL", "high": "HIGH", "medium": "MEDIUM", "low": "LOW", "negligible": "LOW"}  # Debian/Ubuntu
 LABELS = {"CRITICAL": "Kritisch", "HIGH": "Hoch", "MEDIUM": "Mittel", "LOW": "Niedrig", "NONE": "Keine"}
 
 SCORES: dict[str, tuple[float | None, str]] = {}  # cve -> (base score, NVD severity); '' = not rated yet
@@ -43,15 +44,18 @@ def level(u: dict) -> str:
 
 
 def _wanted() -> list[str]:
-    """CVE ids of pending updates without a score, or whose score is stale (rated: 30 days, unrated: 1 day)."""
+    """CVE ids of pending updates, then of open vulnerabilities without a fix (worst distro rating first),
+    that have no score or a stale one (rated: 30 days, unrated: 1 day)."""
     now = time.time()
     fetched = {r["id"]: (r["fetched"], r["severity"]) for r in db.q("SELECT id, fetched, severity FROM cve_scores")}
     ids = set()
     for (facts,) in db.q("SELECT facts_json FROM devices"):
         for u in json.loads(facts or "{}").get("upgradable") or []:
             ids.update(u.get("cves") or [])
-    return sorted((c for c in ids if c not in fetched or now - fetched[c][0] > (30 if fetched[c][1] else 1) * 86400),
-                  reverse=True)
+    stale = lambda c: c not in fetched or now - fetched[c][0] > (30 if fetched[c][1] else 1) * 86400
+    open_ = [r[0] for r in db.q("SELECT cve FROM device_vulns GROUP BY cve ORDER BY MIN(CASE urgency WHEN 'critical' "
+                                "THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN '' THEN 3 ELSE 4 END), cve DESC")]
+    return sorted(filter(stale, ids), reverse=True) + [c for c in open_ if c not in ids and stale(c)]
 
 
 async def loop():

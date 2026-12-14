@@ -56,7 +56,7 @@ def test_inventory_parse():
     assert f["cpus"] == 4 and f["mem_total"] == 8000000000 and f["disk_avail"] == 20000000000
     assert f["ips"] == ["10.0.0.5/24 fe80::1/64"]
     assert f["installed"][0] == {"name": "bash", "version": "5.2.15-2+b2", "arch": "amd64", "size_kb": 7000,
-                                 "summary": "GNU Bourne Again SHell"}
+                                 "summary": "GNU Bourne Again SHell", "source": "", "source_version": ""}
     assert f["packages"] == 2 and f["updates"] == 3 and f["security_updates"] == 1
     assert f["upgradable"][0] == {"name": "libssl3", "from": "3.0.11-1~deb12u1", "to": "3.0.11-1~deb12u2",
                                   "source": "Debian-Security:12/stable-security", "security": True, "cves": []}
@@ -105,7 +105,7 @@ def test_inventory_parse_dnf():
     f = inventory.parse(out)
     assert f["os_id"] == "rocky" and f["pkg_manager"] == "dnf"
     assert f["installed"][0] == {"name": "openssl", "version": "1:3.0.7-27.el9", "arch": "x86_64", "size_kb": 1712,
-                                 "summary": "Utilities from the general purpose cryptography library with TLS implementation"}
+                                 "summary": "Utilities from the general purpose cryptography library with TLS implementation", "source": "", "source_version": ""}
     assert [u["name"] for u in f["upgradable"]] == ["kernel", "openssl", "python3-very-long-package-name-that-wraps"]
     assert f["upgradable"][0]["from"] == "5.14.0-427.16.1.el9_4"  # newest installed kernel
     assert f["upgradable"][1] == {"name": "openssl", "from": "1:3.0.7-27.el9", "to": "1:3.0.7-28.el9_4",
@@ -129,6 +129,7 @@ def test_vercmp():
     assert lt("3.0.7-27.el9", "3.0.13") and lt("3.0.11-1~deb12u2", "3.0.13") and lt("3.0.13", "3.0.13-1")
     assert lt("5.14.0-427.13.1.el9_4", "5.14.0-427.16.1.el9_4") and lt("2.36-9+deb12u4", "2.36-9+deb12u10")
     assert inventory.vercmp("1.02", "1.2") == 0 and inventory.vercmp("0:1.0", "1.0") == 0
+    assert lt("0:1.0", "2.0") and lt("1.0", "1:0.1")
 
 
 def test_services():

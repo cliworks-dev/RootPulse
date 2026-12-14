@@ -1,0 +1,182 @@
+"""Known vulnerabilities without a fix in the distribution, matched against the stored package lists.
+The distro's security data is downloaded once per release and compared locally: only the release name
+leaves RootPulse. Debian: the security tracker's debsecan feed. Ubuntu: the CVE OVAL file.
+Updates that fix a CVE are not listed here; they appear as pending updates with their CVEs."""
+import asyncio
+import bz2
+import io
+import json
+import time
+import xml.etree.ElementTree as ET
+import zlib
+
+import httpx
+
+from . import db, inventory, trust
+
+FEEDS = {
+    "debian": "https://security-tracker.debian.org/tracker/debsecan/release/1/{}",
+    "ubuntu": "https://security-metadata.canonical.com/oval/com.ubuntu.{}.cve.oval.xml.bz2",
+}
+REFRESH, RETRY = 86400, 3600
+URGENCY = {"L": "low", "M": "medium", "H": "high"}  # debsecan flag -> distro rating (cvss.DISTRO)
+_tried: dict[str, float] = {}
+
+
+def feed_key(facts: dict) -> str | None:
+    os_id, codename = facts.get("os_id"), facts.get("os_codename")
+    return f"{os_id}/{codename}" if os_id in FEEDS and codename and codename.isalnum() else None
+
+
+def parse_debian(raw: bytes) -> dict:
+    """debsecan format (see debsecan's Vulnerability class): `VERSION 1`, CVE lines `name,flags,desc`,
+    a blank line, then `package,cve-index,flags,unstable-fixed,other-fixed-versions`. Flags: [0] 'B' =
+    binary package, else source; [1] urgency; [3] 'F' = fixed in this release (then it is a pending update).
+    Returns package -> [(cve, urgency, binary?, unstable_fixed, other_fixed)] for issues not fixed in the release."""
+    lines = zlib.decompress(raw).decode().split("\n")
+    if lines[0] != "VERSION 1":
+        raise ValueError("unbekanntes debsecan-Format")
+    end = lines.index("", 1)
+    names = [l.split(",", 1)[0] for l in lines[1:end]]
+    out: dict[str, list] = {}
+    for line in lines[end + 1:]:
+        if not line:
+            break
+        pkg, num, flags, unstable, other = line.split(",", 4)
+        if flags[3] != "F" and names[int(num)].startswith("CVE-"):
+            out.setdefault(pkg, []).append((names[int(num)], URGENCY.get(flags[1], ""), flags[0] == "B",
+                                            unstable, other.split()))
+    return out
+
+
+def parse_ubuntu(raw: bytes) -> dict:
+    """OVAL: a criterion whose dpkginfo test has no version state means "might be affected", no fix released.
+    Returns binary package -> [(cve, priority, source)]."""
+    crit: dict[str, tuple] = {}  # test id -> (cve, priority, source)
+    unfixed: dict[str, str] = {}  # test id -> object id
+    objects: dict[str, str] = {}  # object id -> variable id
+    variables: dict[str, list] = {}
+    for _, el in ET.iterparse(bz2.BZ2File(io.BytesIO(raw))):
+        tag = el.tag.rsplit("}", 1)[-1]
+        if tag == "definition":
+            if el.get("class") == "vulnerability":
+                ref = next((r.get("ref_id") for r in el.iter() if r.tag.endswith("}reference")
+                            and r.get("source") == "CVE"), None)
+                prio = next((c.get("priority", "") for c in el.iter() if c.tag.endswith("}cve")), "")
+                for c in el.iter():
+                    if ref and c.tag.endswith("}criterion") and " source package in " in c.get("comment", ""):
+                        crit[c.get("test_ref")] = (ref, prio, c.get("comment").split(" ", 1)[0])
+            el.clear()
+        elif tag == "dpkginfo_test":
+            if not any(c.tag.endswith("}state") for c in el):
+                unfixed[el.get("id")] = next(c.get("object_ref") for c in el if c.tag.endswith("}object"))
+            el.clear()
+        elif tag == "dpkginfo_object":
+            objects[el.get("id")] = next((c.get("var_ref") for c in el if c.tag.endswith("}name")), "")
+            el.clear()
+        elif tag == "constant_variable":
+            variables[el.get("id")] = [v.text for v in el]
+            el.clear()
+    out: dict[str, list] = {}
+    for test, obj in unfixed.items():
+        if test in crit:
+            for name in variables.get(objects.get(obj), []):
+                out.setdefault(name, []).append(crit[test])
+    return out
+
+
+def match(kind: str, feed: dict, packages: list) -> list:
+    """packages: rows (name, version, source, source_version). Returns (package, version, source, cve, urgency);
+    one row per source package and CVE, `package` is the first affected binary (to notice a later upgrade)."""
+    found: dict[tuple, tuple] = {}
+    for name, version, source, src_ver in sorted(packages):
+        if kind == "ubuntu":
+            hits = [(cve, prio, src) for cve, prio, src in feed.get(name, [])]
+        else:  # debsecan's is_vulnerable
+            source, src_ver = source or name, src_ver or version
+            hits = []
+            for pkg, ver, binary in ((name, version, True), (source, src_ver, False)):
+                for cve, urg, is_bin, unstable, other in feed.get(pkg, []):
+                    if is_bin == binary and not (unstable and inventory.vercmp(ver, unstable) >= 0) and \
+                            (binary or not any(inventory.vercmp(ver, o) == 0 for o in other)):
+                        hits.append((cve, urg, source))
+        for cve, urg, src in hits:
+            found.setdefault((src, cve), (name, version, src, cve, urg))
+    return list(found.values())
+
+
+def _due() -> dict[str, list]:
+    """feed key -> device ids, for feeds older than a day or with a device that was never checked."""
+    now, groups, unchecked = time.time(), {}, set()
+    for r in db.q("SELECT id, facts_json, vulns_checked FROM devices WHERE id IN (SELECT device_id FROM device_packages)"):
+        if key := feed_key(json.loads(r["facts_json"] or "{}")):
+            groups.setdefault(key, []).append(r["id"])
+            if r["vulns_checked"] is None:
+                unchecked.add(key)
+    due = {}
+    for key, ids in groups.items():
+        row = db.q1("SELECT value FROM settings WHERE key=?", "vulnfeed:" + key)
+        if (key in unchecked or not row or now - float(row["value"]) > REFRESH) and now - _tried.get(key, 0) > RETRY:
+            due[key] = ids
+    return due
+
+
+async def refresh():
+    for key, ids in _due().items():
+        _tried[key] = time.time()
+        kind, release = key.split("/")
+        try:
+            async with httpx.AsyncClient(timeout=120, verify=trust.ssl_context(), follow_redirects=True) as c:
+                r = await c.get(FEEDS[kind].format(release))
+                r.raise_for_status()
+            feed = await asyncio.to_thread(parse_debian if kind == "debian" else parse_ubuntu, r.content)
+        except (httpx.HTTPError, ValueError, OSError, EOFError, ET.ParseError) as e:
+            print(f"Sicherheitsdaten {key} nicht geladen: {e or type(e).__name__}", flush=True)
+            continue
+        now = time.time()
+        for dev in ids:
+            pkgs = [tuple(p) for p in db.q(
+                "SELECT name, version, source, source_version FROM device_packages WHERE device_id=?", dev)]
+            rows = match(kind, feed, pkgs)
+            db.conn.execute("BEGIN")
+            db.conn.execute("DELETE FROM device_vulns WHERE device_id=?", (dev,))
+            db.conn.executemany("INSERT INTO device_vulns(device_id, package, version, source, cve, urgency) "
+                                "VALUES (?,?,?,?,?,?)", [(dev, *r) for r in rows])
+            db.conn.execute("UPDATE devices SET vulns_checked=? WHERE id=?", (now, dev))
+            db.conn.execute("COMMIT")
+            await asyncio.sleep(0)
+        db.x("INSERT OR REPLACE INTO settings(key, value) VALUES (?,?)", "vulnfeed:" + key, str(now))
+        del feed
+
+
+def open_vulns(device_ids: list | None = None) -> dict[int, list]:
+    """device id -> pending-update-like entries {name, from, cves, severity} per source package.
+    Rows whose package was upgraded or removed since the check are dropped (matched again on the next refresh)."""
+    cond = f"AND v.device_id IN ({','.join('?' * len(device_ids))})" if device_ids is not None else ""
+    out: dict[int, dict] = {}
+    for r in db.q("SELECT v.device_id, v.source, v.version, v.cve, v.urgency FROM device_vulns v "
+                  "JOIN device_packages p ON p.device_id=v.device_id AND p.name=v.package AND p.version=v.version "
+                  f"WHERE 1 {cond} GROUP BY v.device_id, v.source, v.cve", *(device_ids or [])):
+        e = out.setdefault(r["device_id"], {}).setdefault(
+            r["source"], {"name": r["source"], "from": r["version"], "cves": [], "severity": "", "urgency": {}})
+        e["cves"].append(r["cve"])
+        e["urgency"][r["cve"]] = r["urgency"]
+        if RANK.get(r["urgency"], 9) < RANK.get(e["severity"], 9):
+            e["severity"] = r["urgency"]
+    for d in out.values():
+        for e in d.values():
+            e["cves"].sort(reverse=True)
+    return {k: sorted(v.values(), key=lambda e: e["name"]) for k, v in out.items()}
+
+
+RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "negligible": 4}
+
+
+async def loop():
+    await asyncio.sleep(90)  # not within a short test run
+    while True:
+        try:
+            await refresh()
+        except Exception as e:  # keep the loop alive; one bad feed must not stop the others for good
+            print(f"Sicherheitsdaten-Abgleich fehlgeschlagen: {e!r}", flush=True)
+        await asyncio.sleep(600)

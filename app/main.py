@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import crypto, cvss, db, inventory, jobs, ldap_auth, rbac, scheduler, trust, updater
+from . import crypto, cvss, db, inventory, jobs, ldap_auth, rbac, scheduler, secdata, trust, updater
 
 BASE = Path(__file__).parent
 templates = Jinja2Templates(directory=BASE / "templates")
@@ -45,7 +45,7 @@ templates.env.filters["bytes"] = _bytes
 async def lifespan(app):
     prepare_db()
     tasks = [asyncio.create_task(updater.check_loop()), asyncio.create_task(scheduler.loop(run_schedule)),
-             asyncio.create_task(cvss.loop())]
+             asyncio.create_task(cvss.loop()), asyncio.create_task(secdata.loop())]
     yield
     for t in tasks:
         t.cancel()
@@ -156,7 +156,8 @@ def render(request: Request, name: str, user=None, **ctx):
 
 
 def device_view(row, active: dict, last_status: dict) -> dict:
-    d = {k: row[k] for k in ("id", "name", "host", "port", "username", "root_username", "use_sudo", "host_key", "last_seen")}
+    d = {k: row[k] for k in ("id", "name", "host", "port", "username", "root_username", "use_sudo", "host_key", "last_seen",
+                                "vulns_checked")}
     d["has_root_pw"] = bool(row["root_password_enc"])
     d["facts"] = json.loads(row["facts_json"] or "{}")
     if row["id"] in active:
@@ -353,22 +354,24 @@ async def dashboard(request: Request, user=Depends(current_user)):
                  or d["facts"].get("updates") or d["facts"].get("reboot_required")]
     cond, args = acc.sql_filter("device.view")
     recent = db.q(f"SELECT * FROM actions WHERE {cond} ORDER BY id DESC LIMIT 8", *args)
+    open_vulns = secdata.open_vulns([d["id"] for d in devices])
+    warnings = [(severe_cves((d["id"], u) for d in devices for u in d["facts"].get("upgradable") or []), "security"),
+                (severe_cves((did, u) for did, us in open_vulns.items() for u in us), "open")]
     return render(request, "dashboard.html", user, stats=stats, attention=attention, recent=recent,
-                  vulns=severe_cves(devices), **mass_ctx(devices))
+                  warnings=warnings, **mass_ctx(devices))
 
 
-def severe_cves(devices: list) -> dict:
-    """CVEs rated high or critical that a pending update fixes: NVD rating, else the distro's for the package."""
+def severe_cves(entries) -> dict:
+    """CVEs rated high or critical in (device id, update-like entry) pairs: NVD rating, else the distro's."""
     found: dict[str, dict] = {}
-    for d in devices:
-        for u in d["facts"].get("upgradable") or []:
-            for c in u.get("cves") or []:
-                score, sev = cvss.SCORES.get(c, (None, ""))
-                sev = sev or cvss.DISTRO.get(u.get("severity"), "")
-                if sev in ("CRITICAL", "HIGH"):
-                    v = found.setdefault(c, {"id": c, "score": score, "sev": sev, "devices": set(), "pkgs": set()})
-                    v["devices"].add(d["id"])
-                    v["pkgs"].add(u["name"])
+    for did, u in entries:
+        for c in u.get("cves") or []:
+            score, sev = cvss.SCORES.get(c, (None, ""))
+            sev = sev or cvss.DISTRO.get(u.get("urgency", {}).get(c, u.get("severity")), "")
+            if sev in ("CRITICAL", "HIGH"):
+                v = found.setdefault(c, {"id": c, "score": score, "sev": sev, "devices": set(), "pkgs": set()})
+                v["devices"].add(did)
+                v["pkgs"].add(u["name"])
     rows = sorted(found.values(), key=lambda v: (cvss.LEVELS.index(v["sev"]), -(v["score"] or 0), v["id"]))
     return {"rows": rows, "devices": len(set().union(*(v["devices"] for v in rows))) if rows else 0}
 
@@ -421,14 +424,26 @@ VERSION_OPS = {"lt": ("<", lambda c: c < 0), "le": ("≤", lambda c: c <= 0), "e
 
 @app.get("/packages")
 async def packages_page(request: Request, user=Depends(current_user), q: str = "", op: str = "", ver: str = "",
-                        pending: str = ""):
+                        pending: str = "", level: str = "HIGH"):
     """Search the stored package lists of all visible devices, optionally filtered by version.
-    pending=all|security lists the pending updates from the devices' facts instead."""
+    pending=all|security lists the pending updates from the devices' facts instead,
+    pending=open the known vulnerabilities without a fix (secdata), from `level` up ('' = all)."""
     q, ver = q.strip(), ver.strip()
-    pending = pending if pending in ("all", "security") else ""
+    pending = pending if pending in ("all", "security", "open") else ""
+    level = level if level in cvss.LEVELS else ""
     groups: dict[str, list] = {}
     truncated = False
-    if pending:
+    if pending == "open":
+        devices = {d["id"]: d["name"] for d in devices_view(user["acc"])}
+        for did, us in secdata.open_vulns(list(devices)).items():
+            for u in us:
+                lvl = cvss.level(u)
+                if (not level or lvl and cvss.LEVELS.index(lvl) <= cvss.LEVELS.index(level)) and \
+                        q.lower() in " ".join([u["name"], *u["cves"]]).lower():
+                    groups.setdefault(u["name"], []).append(
+                        {"name": u["name"], "version": u["from"], "arch": "", "device_id": did,
+                         "device": devices[did], "pending": u, "level": lvl})
+    elif pending:
         for d in devices_view(user["acc"]):
             for u in d["facts"].get("upgradable") or []:
                 if (pending == "all" or u["security"]) and q.lower() in " ".join([u["name"], *u.get("cves", [])]).lower():
@@ -451,8 +466,10 @@ async def packages_page(request: Request, user=Depends(current_user), q: str = "
             if r["device_id"] not in updates:
                 updates[r["device_id"]] = {u["name"]: u for u in json.loads(r["facts_json"] or "{}").get("upgradable", [])}
             groups.setdefault(r["name"], []).append({**dict(r), "pending": updates[r["device_id"]].get(r["name"])})
-    ordered = sorted(groups.items(), key=lambda g: (g[0] != q, g[0]))
+    worst = lambda rows: min((cvss.LEVELS.index(r["level"]) if r.get("level") else 9) for r in rows)
+    ordered = sorted(groups.items(), key=lambda g: (worst(g[1]) if pending == "open" else 0, g[0] != q, g[0]))
     return render(request, "packages.html", user, q=q, op=op, ver=ver, ops=VERSION_OPS, groups=ordered, pending=pending,
+                  level=level, levels=cvss.LEVELS[:3],
                   devices=len({r["device_id"] for _, rs in ordered for r in rs}), truncated=truncated)
 
 
@@ -467,8 +484,11 @@ async def device_page(request: Request, did: int, user=Depends(current_user)):
     packages = db.q("SELECT name, version, arch, size_kb, summary FROM device_packages WHERE device_id=? ORDER BY name", did)
     upgradable = {u["name"]: u["to"] for u in devs[0]["facts"].get("upgradable") or []}
     changes = db.q("SELECT * FROM package_changes WHERE device_id=? ORDER BY ts DESC, name LIMIT 500", did)
+    vulns = sorted(secdata.open_vulns([did]).get(did, []),
+                   key=lambda u: (cvss.LEVELS.index(cvss.level(u)) if cvss.level(u) else 9, u["name"]))
     return render(request, "device.html", user, d=devs[0], actions=actions, packages=packages, upgradable=upgradable,
-                  groups=[g[0] for g in groups], changes=changes)
+                  groups=[g[0] for g in groups], changes=changes, vulns=vulns,
+                  vulns_supported=bool(secdata.feed_key(devs[0]["facts"])))
 
 
 @app.post("/devices/{did}")

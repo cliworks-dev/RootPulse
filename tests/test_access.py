@@ -394,6 +394,90 @@ def test_cvss_dashboard():
     db.x("DELETE FROM devices WHERE id=?", did)
 
 
+def test_open_vulns():
+    import asyncio
+    import bz2
+    import zlib
+    from fastapi.testclient import TestClient
+    from app import cvss, main, secdata
+    deb = zlib.compress("\n".join([
+        "VERSION 1", "CVE-2099-1000,,unfixed", "CVE-2099-1001,,fixed in unstable", "CVE-2099-1002,,fixed in release",
+        "CVE-2099-1003,,binary only", "TEMP-0000000-ABCDEF,,no cve id", "",
+        "openssl,0,SH  ,,", "openssl,1,S   ,3.5.0-1,3.0.11-1~deb12u2", "openssl,2,SH F,3.6.0-1,",
+        "libfoo1,3,BM  ,,", "openssl,4,S   ,,", "", "openssl,libssl3 openssl", ""]).encode())
+    feed = secdata.parse_debian(deb)
+    assert [e[0] for e in feed["openssl"]] == ["CVE-2099-1000", "CVE-2099-1001"], "release fixes and TEMP ids skipped"
+    pkgs = [("libssl3", "3.0.11-1~deb12u2", "openssl", "3.0.11-1~deb12u2"), ("libfoo1", "1.0", "foo", "1.0"),
+            ("openssl", "3.0.11-1~deb12u2", "openssl", "3.0.11-1~deb12u2")]
+    assert sorted(secdata.match("debian", feed, pkgs)) == [
+        ("libfoo1", "1.0", "foo", "CVE-2099-1003", "medium"),
+        ("libssl3", "3.0.11-1~deb12u2", "openssl", "CVE-2099-1000", "high")], "1001 is fixed in exactly that version"
+    assert secdata.match("debian", feed, [("libssl3", "3.6.0-1", "openssl", "3.6.0-1")]) == [
+        ("libssl3", "3.6.0-1", "openssl", "CVE-2099-1000", "high")], "1001 fixed in unstable 3.5.0-1 <= 3.6.0-1"
+
+    ns = 'xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5" ' \
+         'xmlns:linux-def="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux"'
+    oval = f"""<oval_definitions {ns}><definitions>
+      <definition id="d1" class="vulnerability"><metadata><reference source="CVE" ref_id="CVE-2099-2000"/>
+        <advisory><cve priority="high">CVE-2099-2000</cve></advisory></metadata>
+        <criteria><criterion test_ref="t1" comment="bar source package in noble, might be affected and may need fixing."/>
+        <criterion test_ref="t2" comment="baz source package in noble, is affected and has been fixed (note: '2')."/></criteria>
+      </definition></definitions><tests>
+      <linux-def:dpkginfo_test id="t1"><linux-def:object object_ref="o1"/></linux-def:dpkginfo_test>
+      <linux-def:dpkginfo_test id="t2"><linux-def:object object_ref="o2"/><linux-def:state state_ref="s2"/></linux-def:dpkginfo_test>
+      </tests><objects><linux-def:dpkginfo_object id="o1"><linux-def:name var_ref="v1"/></linux-def:dpkginfo_object>
+      <linux-def:dpkginfo_object id="o2"><linux-def:name var_ref="v2"/></linux-def:dpkginfo_object></objects>
+      <variables><constant_variable id="v1"><value>libbar1</value><value>bar-utils</value></constant_variable>
+      <constant_variable id="v2"><value>baz</value></constant_variable></variables></oval_definitions>"""
+    ub = secdata.parse_ubuntu(bz2.compress(oval.encode()))
+    assert ub == {"libbar1": [("CVE-2099-2000", "high", "bar")], "bar-utils": [("CVE-2099-2000", "high", "bar")]}
+    assert secdata.match("ubuntu", ub, [("bar-utils", "1", "bar", "1"), ("libbar1", "1", "bar", "1"), ("baz", "1", "", "")]) \
+        == [("bar-utils", "1", "bar", "CVE-2099-2000", "high")], "one row per source package and CVE"
+
+    assert secdata.feed_key({"os_id": "debian", "os_codename": "trixie"}) == "debian/trixie"
+    assert secdata.feed_key({"os_id": "rocky", "os_codename": ""}) is None
+    assert secdata.feed_key({"os_id": "ubuntu", "os_codename": "x/../y"}) is None
+    did = db.x("INSERT INTO devices(name, host, username, password_enc, root_username, root_password_enc, created, "
+               "facts_json) VALUES ('ov-host', 'h', '', '', 'root', '', 0, ?)",
+               json.dumps({"os_id": "debian", "os_codename": "trixie"}))
+    db.conn.executemany("INSERT INTO device_packages(device_id, name, version, arch, source, source_version) "
+                        "VALUES (?,?,?,'amd64',?,?)", [(did, *p) for p in pkgs])
+    assert "debian/trixie" in secdata._due()
+
+    async def fake_get(self, url, **kw):
+        assert url == "https://security-tracker.debian.org/tracker/debsecan/release/1/trixie"
+        return httpx.Response(200, content=deb, request=httpx.Request("GET", url))
+    import httpx
+    orig = httpx.AsyncClient.get
+    httpx.AsyncClient.get = fake_get
+    try:
+        asyncio.run(secdata.refresh())
+    finally:
+        httpx.AsyncClient.get = orig
+    assert db.q1("SELECT vulns_checked FROM devices WHERE id=?", did)[0], "checked"
+    assert "debian/trixie" not in secdata._due(), "fresh feed, every device checked"
+    v = secdata.open_vulns([did])[did]
+    assert [(u["name"], u["cves"], u["severity"]) for u in v] == [("foo", ["CVE-2099-1003"], "medium"),
+                                                                  ("openssl", ["CVE-2099-1000"], "high")]
+    assert "CVE-2099-1000" in cvss._wanted(), "open CVEs get a CVSS rating too"
+
+    admin_role = db.q1("SELECT id FROM roles WHERE builtin=1")[0]
+    uid = db.x("INSERT INTO users(username, pw_hash, created) VALUES ('ov-admin', ?, 0)", crypto.hash_pw("ov-password"))
+    db.x("INSERT INTO user_roles(user_id, role_id) VALUES (?,?)", uid, admin_role)
+    with TestClient(main.app) as c:
+        c.post("/login", data={"username": "ov-admin", "password": "ov-password"})
+        page = c.get("/").text
+        assert "noch ohne Update" in page and "CVE-2099-1000" in page and "CVE-2099-1003" not in page
+        page = c.get("/packages?pending=open").text
+        assert "CVE-2099-1000" in page and "CVE-2099-1003" not in page, "default: from HIGH up"
+        assert "CVE-2099-1003" in c.get("/packages?pending=open&level=").text
+        assert "CVE-2099-1000" in c.get(f"/devices/{did}").text
+        # upgraded since the check: the stale row disappears until the next match
+        db.x("UPDATE device_packages SET version='3.7' WHERE device_id=? AND name='libssl3'", did)
+        assert "CVE-2099-1000" not in c.get("/packages?pending=open").text
+    db.x("DELETE FROM devices WHERE id=?", did)
+
+
 def test_follow_up_inventory():
     import asyncio
     from app import jobs

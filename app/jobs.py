@@ -222,9 +222,10 @@ async def _run(aid: int, dev: dict, kind: str, command: str, queue: asyncio.Queu
                         [(dev["id"], aid, now, *c) for c in inventory.package_changes(old, installed)])
                 db.conn.execute("DELETE FROM device_packages WHERE device_id=?", (dev["id"],))
                 db.conn.executemany(
-                    "INSERT OR REPLACE INTO device_packages(device_id, name, version, arch, size_kb, summary) "
-                    "VALUES (?,?,?,?,?,?)",
-                    [(dev["id"], p["name"], p["version"], p["arch"], p["size_kb"], p["summary"]) for p in installed])
+                    "INSERT OR REPLACE INTO device_packages(device_id, name, version, arch, size_kb, summary, source, "
+                    "source_version) VALUES (?,?,?,?,?,?,?,?)",
+                    [(dev["id"], p["name"], p["version"], p["arch"], p["size_kb"], p["summary"], p["source"],
+                      p["source_version"]) for p in installed])
                 db.conn.execute("COMMIT")
             db.x("UPDATE devices SET facts_json=? WHERE id=?", json.dumps(facts), dev["id"])
             log(aid, "sys", "Gerätedaten aktualisiert.")

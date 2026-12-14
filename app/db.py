@@ -163,6 +163,16 @@ CREATE TABLE IF NOT EXISTS cve_scores (
     severity TEXT NOT NULL DEFAULT '',
     fetched REAL NOT NULL
 );
+-- CVEs without a fix in the distribution, per device and source package (app/secdata.py)
+CREATE TABLE IF NOT EXISTS device_vulns (
+    device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    package TEXT NOT NULL,
+    version TEXT NOT NULL,
+    source TEXT NOT NULL,
+    cve TEXT NOT NULL,
+    urgency TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (device_id, source, cve)
+);
 """
 
 
@@ -175,6 +185,9 @@ def init():
     conn.executescript(SCHEMA)
     # migrations for databases created by older versions
     _add_column("devices", "use_sudo", "INTEGER NOT NULL DEFAULT 0")
+    _add_column("devices", "vulns_checked", "REAL")  # last secdata match, NULL = never
+    _add_column("device_packages", "source", "TEXT NOT NULL DEFAULT ''")
+    _add_column("device_packages", "source_version", "TEXT NOT NULL DEFAULT ''")
     _add_column("actions", "batch_id", "TEXT")
     conn.execute("CREATE INDEX IF NOT EXISTS actions_batch ON actions(batch_id)")
     _add_column("users", "source", "TEXT NOT NULL DEFAULT 'local'")

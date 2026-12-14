@@ -32,7 +32,7 @@ echo "==service_files=="; systemctl list-unit-files --type=service --no-legend -
 echo "==accounts=="
 """ + ACCOUNTS + r"""
 if command -v apt-get >/dev/null 2>&1; then
-echo "==installed=="; dpkg-query -W -f '${Package}\t${Version}\t${Architecture}\t${Installed-Size}\t${binary:Summary}\n' 2>/dev/null
+echo "==installed=="; dpkg-query -W -f '${Package}\t${Version}\t${Architecture}\t${Installed-Size}\t${binary:Summary}\t${source:Package}\t${source:Version}\n' 2>/dev/null
 inst=$(apt-get -s -o Debug::NoLocking=1 dist-upgrade 2>/dev/null | grep '^Inst ')
 echo "==upgradable=="; [ -n "$inst" ] && printf '%s\n' "$inst"
 echo "==cves=="
@@ -105,7 +105,7 @@ def vercmp(a: str, b: str) -> int:
     ponytail: rpm uses rpmvercmp, which differs only in rare corner cases (e.g. '^', letter vs. digit runs)."""
     ea, _, a = a.rpartition(":")
     eb, _, b = b.rpartition(":")
-    if ea != eb:
+    if int(ea or 0) != int(eb or 0):  # "0:1.0" == "1.0"
         return int(ea or 0) - int(eb or 0)
     i = j = 0
     while i < len(a) or j < len(b):
@@ -347,9 +347,10 @@ def parse(text: str) -> dict:
     for line in sections.get("installed", []):
         parts = line.split("\t")
         if len(parts) >= 2:
-            parts += [""] * (5 - len(parts))
+            parts += [""] * (7 - len(parts))
             installed.append({"name": parts[0], "version": parts[1], "arch": parts[2],
-                              "size_kb": int(parts[3]) if parts[3].isdigit() else None, "summary": parts[4]})
+                              "size_kb": int(parts[3]) if parts[3].isdigit() else None, "summary": parts[4],
+                              "source": parts[5], "source_version": parts[6]})
 
     upgradable = _rpm_updates(sections["rpm_updates"], installed) if "rpm_updates" in sections else None
     security = {_rpm_name(l.split()[-1]) for l in sections.get("rpm_security", [])}
@@ -387,6 +388,7 @@ def parse(text: str) -> dict:
         "os": osr.get("PRETTY_NAME"),
         "os_id": osr.get("ID"),
         "os_version": osr.get("VERSION_ID"),
+        "os_codename": osr.get("VERSION_CODENAME"),
         "kernel": kernel,
         "kernel_latest": kernel_latest,
         "arch": first("arch"),

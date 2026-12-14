@@ -49,7 +49,7 @@
 
 {% macro cves(u, limit=3) -%}
 {% set lvl = cvss_level(u) %}
-{% if lvl %}<span class="chip {{ sev_chip(lvl) }}" title="Höchste Stufe der behobenen Lücken (NVD{{ ', sonst Distribution' if u.severity }})">{{ CVSS_LABELS[lvl] }}</span> {% endif %}
+{% if lvl %}<span class="chip {{ sev_chip(lvl) }}" title="Höchste Stufe der Lücken (NVD{{ ', sonst Distribution' if u.severity }})">{{ CVSS_LABELS[lvl] }}</span> {% endif %}
 {%- for c in (u.cves or [])[:limit] %}{% set s = CVSS.get(c) %}<a href="https://www.cve.org/CVERecord?id={{ c }}" target="_blank" rel="noopener" class="chip {{ sev_chip(s[1]) if s }} font-mono hover:underline" title="{{ 'CVSS %s (%s)'|format(s[0], CVSS_LABELS[s[1]]) if s and s[1] else 'noch keine CVSS-Bewertung' }}">{{ c }}{% if s and s[0] is not none %} · {{ s[0] }}{% endif %}</a> {% endfor %}
 {%- if (u.cves or [])|length > limit %}<span class="chip" title="{{ u.cves[limit:]|join(', ') }}">+{{ u.cves|length - limit }}</span>{% endif %}
 {%- endmacro %}

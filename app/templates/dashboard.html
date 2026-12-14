@@ -28,18 +28,19 @@
   {% endfor %}
 </div>
 
-{% if vulns.rows %}
-<section class="card mt-6 overflow-hidden border-rose-500/40">
-  <div class="card-head bg-rose-500/5">
-    <h2 class="flex items-center gap-2 text-rose-600 dark:text-rose-400">{{ icon("shield") }} {{ vulns.rows|length }} Sicherheitslücke{{ "n" if vulns.rows|length != 1 }} mit Stufe Hoch oder Kritisch auf {{ vulns.devices }} Gerät{{ "en" if vulns.devices != 1 }}</h2>
-    <a href="/packages?pending=security" class="text-xs font-medium text-indigo-500 hover:underline">Alle Sicherheits-Updates</a>
+{% for vulns, mode in warnings if vulns.rows %}
+{% set open = mode == "open" %}
+<section class="card mt-6 overflow-hidden {{ 'border-amber-500/40' if open else 'border-rose-500/40' }}">
+  <div class="card-head {{ 'bg-amber-500/5' if open else 'bg-rose-500/5' }}">
+    <h2 class="flex items-center gap-2 {{ 'text-amber-600 dark:text-amber-400' if open else 'text-rose-600 dark:text-rose-400' }}">{{ icon("shield") }} {{ vulns.rows|length }} Sicherheitslücke{{ "n" if vulns.rows|length != 1 }} mit Stufe Hoch oder Kritisch auf {{ vulns.devices }} Gerät{{ "en" if vulns.devices != 1 }}{{ " – noch ohne Update" if open }}</h2>
+    <a href="/packages?pending={{ mode }}" class="text-xs font-medium text-indigo-500 hover:underline">{{ "Alle Lücken ohne Update" if open else "Alle Sicherheits-Updates" }}</a>
   </div>
   <table class="table">
     <thead><tr><th>CVE</th><th>Stufe</th><th>Pakete</th><th class="text-right">Geräte</th></tr></thead>
     <tbody>
       {% for v in vulns.rows[:8] %}
       <tr>
-        <td><a href="/packages?pending=security&q={{ v.id }}" class="font-mono font-medium hover:underline">{{ v.id }}</a></td>
+        <td><a href="/packages?pending={{ mode }}&q={{ v.id }}" class="font-mono font-medium hover:underline">{{ v.id }}</a></td>
         <td><span class="chip {{ sev_chip(v.sev) }}">{{ CVSS_LABELS[v.sev] }}{% if v.score is not none %} · {{ v.score }}{% endif %}</span></td>
         <td class="text-xs text-zinc-500">{{ v.pkgs|sort|join(", ") }}</td>
         <td class="text-right tabular-nums">{{ v.devices|length }}</td>
@@ -49,7 +50,7 @@
   </table>
   {% if vulns.rows|length > 8 %}<p class="px-5 py-3 text-xs text-zinc-500">… und {{ vulns.rows|length - 8 }} weitere.</p>{% endif %}
 </section>
-{% endif %}
+{% endfor %}
 
 {% set any_action = has("action.inventory") or has("action.update") or has("action.upgrade") or has("action.reboot") or has("action.custom") %}
 {% if stats.devices and any_action %}

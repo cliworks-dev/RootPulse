@@ -18,8 +18,18 @@
       <option value="">Installierte Pakete</option>
       <option value="all" {{ "selected" if pending == "all" }}>Ausstehende Updates</option>
       <option value="security" {{ "selected" if pending == "security" }}>Sicherheits-Updates</option>
+      <option value="open" {{ "selected" if pending == "open" }}>Lücken ohne Update</option>
     </select>
   </label>
+  {% if pending == "open" %}
+  <label class="block">
+    <span class="label">Stufe</span>
+    <select name="level" class="input mt-1.5 w-auto">
+      {% for l in levels %}<option value="{{ l }}" {{ "selected" if level == l }}>ab {{ CVSS_LABELS[l] }}</option>{% endfor %}
+      <option value="" {{ "selected" if not level }}>alle (auch unbewertete)</option>
+    </select>
+  </label>
+  {% endif %}
   <label class="block">
     <span class="label">Version</span>
     <select name="op" class="input mt-1.5 w-auto">
@@ -37,7 +47,7 @@
 {% if q or pending %}
 <p class="mt-6 text-sm text-zinc-500">
   {{ groups|length }} Paket{{ "e" if groups|length != 1 }} auf {{ devices }} Gerät{{ "en" if devices != 1 }}
-  {% if pending %} · {{ "Sicherheits-Updates" if pending == "security" else "ausstehende Updates" }}{% endif %}
+  {% if pending %} · {{ {"security": "Sicherheits-Updates", "open": "Lücken ohne Update", "all": "ausstehende Updates"}[pending] }}{% endif %}{% if pending == "open" and level %} ab Stufe {{ CVSS_LABELS[level] }}{% endif %}
   {% if op in ops and ver and not pending %} · Version {{ ops[op][0] }} <span class="font-mono">{{ ver }}</span>{% endif %}
   {% if truncated %} · <span class="text-amber-600">nur die ersten 5000 Treffer – Suche genauer eingrenzen</span>{% endif %}
 </p>
@@ -55,14 +65,14 @@
         <td><a href="/devices/{{ r.device_id }}" class="font-medium hover:underline">{{ r.device }}</a></td>
         <td class="font-mono text-xs">{{ r.version }}</td>
         <td class="text-xs text-zinc-500">{{ r.arch }}</td>
-        <td>{% if r.pending %}<span class="chip {{ 'chip-rose' if r.pending.security else 'chip-sky' }} font-mono" title="{{ 'Sicherheitsupdate' if r.pending.security else 'Update verfügbar' }}">→ {{ r.pending.to }}</span> {{ cves(r.pending) }}{% else %}<span class="text-xs text-zinc-400">–</span>{% endif %}</td>
+        <td>{% if pending == "open" %}<span class="chip" title="Die Distribution bietet noch kein Update an">kein Update</span> {{ cves(r.pending, 5) }}{% elif r.pending %}<span class="chip {{ 'chip-rose' if r.pending.security else 'chip-sky' }} font-mono" title="{{ 'Sicherheitsupdate' if r.pending.security else 'Update verfügbar' }}">→ {{ r.pending.to }}</span> {{ cves(r.pending) }}{% else %}<span class="text-xs text-zinc-400">–</span>{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
 </section>
 {% else %}
-<div class="empty mt-6">{{ icon("check", "size-6 text-emerald-500") }}<p>{{ "Keine ausstehenden Updates." if pending else "Kein Gerät hat ein passendes Paket." }}</p></div>
+<div class="empty mt-6">{{ icon("check", "size-6 text-emerald-500") }}<p>{{ "Keine bekannten Lücken ohne Update." if pending == "open" else "Keine ausstehenden Updates." if pending else "Kein Gerät hat ein passendes Paket." }}</p></div>
 {% endfor %}
 {% endif %}
 {% endblock %}
