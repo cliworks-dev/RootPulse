@@ -10,13 +10,14 @@
   <a href="/devices" class="btn btn-primary">{{ icon("server") }} Geräte verwalten</a>
 </div>
 
-<div class="mt-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+<div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
   {% set kpis = [
     ("Geräte", stats.devices, "server", "from-indigo-500 to-violet-500", "/devices"),
     ("Erreichbar (24 h)", stats.reachable ~ " / " ~ stats.devices, "pulse", "from-emerald-500 to-teal-500", "/devices"),
     ("Ausstehende Updates", stats.updates, "package", "from-sky-500 to-cyan-500", "/packages?pending=all"),
     ("Sicherheits-Updates", stats.security, "shield", "from-rose-500 to-orange-500", "/packages?pending=security"),
     ("Neustart nötig", stats.reboot, "power", "from-amber-500 to-yellow-500", "/devices"),
+    ("Veraltete Pakete", stats.obsolete, "package", "from-zinc-500 to-stone-500", "/packages?pending=obsolete"),
   ] %}
   {% for label, value, ic, grad, href in kpis %}
   <a href="{{ href }}" class="card group relative overflow-hidden p-5 transition hover:-translate-y-0.5 hover:shadow-lg">

@@ -160,6 +160,7 @@
       <button type="button" class="tab" data-tab="svc">Dienste <span class="tab-count {{ 'bg-rose-500/15 text-rose-600 dark:text-rose-400' if f.services_failed }}" {% if f.services_failed %}title="{{ f.services_failed }} fehlgeschlagen"{% endif %}>{{ f.services_failed or (f.services or [])|length }}</span></button>
       <button type="button" class="tab" data-tab="acct">Benutzer <span class="tab-count">{{ (f.accounts or [])|length }}</span></button>
       <button type="button" class="tab" data-tab="vuln">Lücken ohne Update <span class="tab-count">{{ vulns|length }}</span></button>
+      <button type="button" class="tab" data-tab="obs">Veraltet <span class="tab-count">{{ (f.obsolete or [])|length }}</span></button>
       <button type="button" class="tab" data-tab="hist">Verlauf <span class="tab-count">{{ changes|length }}</span></button>
     </div>
     <input type="search" class="input w-full py-1.5 sm:w-64" placeholder="Filtern …" data-filter aria-label="Filtern">
@@ -340,6 +341,27 @@
     <p class="px-5 py-3 text-xs text-zinc-500">Bekannte Sicherheitslücken, für die die Distribution noch kein Update anbietet (Debian Security Tracker, Ubuntu bzw. Red Hat – für Rocky und Alma gelten die RHEL-Daten; täglich abgeglichen).</p>
     {% else %}
     <div class="empty"><p>{{ "Keine bekannten Lücken ohne Update." if vulns_supported and d.vulns_checked else "Noch nicht abgeglichen – erfolgt automatisch nach dem Inventar (bei RHEL 10 dauert der allererste Abgleich einige Stunden)." if vulns_supported else "Für dieses System nicht verfügbar (Debian, Ubuntu, RHEL/Rocky/Alma 8–10)." }}</p></div>
+    {% endif %}
+  </div>
+  <div data-panel="obs" hidden>
+    {% if f.obsolete %}
+    <div class="max-h-[32rem] overflow-auto">
+      <table class="table">
+        <thead class="sticky top-0 bg-white dark:bg-zinc-900"><tr><th>Paket</th><th>Version</th><th>Arch</th></tr></thead>
+        <tbody>
+          {% for o in f.obsolete|sort(attribute="name") %}
+          <tr data-row="{{ o.name|lower }}">
+            <td class="font-medium">{{ o.name }}</td>
+            <td class="font-mono text-xs text-zinc-500">{{ o.version }}</td>
+            <td class="text-xs text-zinc-500">{{ o.arch }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="px-5 py-3 text-xs text-zinc-500">Installierte Pakete, deren Version keine eingerichtete Paketquelle mehr anbietet – meist Reste älterer Distributionsversionen, alte Kernel oder von Hand installierte .deb/.rpm-Dateien. Sie bekommen keine Updates mehr; nicht benötigte entfernen.</p>
+    {% else %}
+    <div class="empty"><p>{{ "Keine veralteten Pakete." if f.obsolete is not none and f.obsolete is defined else "Noch keine Daten – „Inventar aktualisieren“ ausführen." }}</p></div>
     {% endif %}
   </div>
   <div data-panel="hist" hidden>

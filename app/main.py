@@ -351,6 +351,7 @@ async def dashboard(request: Request, user=Depends(current_user)):
         "updates": sum(d["facts"].get("updates") or 0 for d in devices),
         "security": sum(d["facts"].get("security_updates") or 0 for d in devices),
         "reboot": sum(1 for d in devices if d["facts"].get("reboot_required")),
+        "obsolete": sum(len(d["facts"].get("obsolete") or []) for d in devices),
     }
     attention = [d for d in devices if d["state"][1] in ("waiting", "failed") or d["facts"].get("services_failed")
                  or d["facts"].get("updates") or d["facts"].get("reboot_required")]
@@ -430,10 +431,11 @@ VERSION_OPS = {"lt": ("<", lambda c: c < 0), "le": ("≤", lambda c: c <= 0), "e
 async def packages_page(request: Request, user=Depends(current_user), q: str = "", op: str = "", ver: str = "",
                         pending: str = "", level: str = "HIGH"):
     """Search the stored package lists of all visible devices, optionally filtered by version.
-    pending=all|security lists the pending updates from the devices' facts instead,
+    pending=all|security lists the pending updates from the devices' facts instead, pending=obsolete the installed
+    packages no repository offers any more,
     pending=open the known vulnerabilities without a fix (secdata), from `level` up ('' = all)."""
     q, ver = q.strip(), ver.strip()
-    pending = pending if pending in ("all", "security", "open") else ""
+    pending = pending if pending in ("all", "security", "open", "obsolete") else ""
     level = level if level in cvss.LEVELS else ""
     groups: dict[str, list] = {}
     truncated = False
@@ -447,6 +449,11 @@ async def packages_page(request: Request, user=Depends(current_user), q: str = "
                     groups.setdefault(u["name"], []).append(
                         {"name": u["name"], "version": u["from"], "arch": "", "device_id": did,
                          "device": devices[did], "pending": u, "level": lvl})
+    elif pending == "obsolete":
+        for d in devices_view(user["acc"]):
+            for o in d["facts"].get("obsolete") or []:
+                if q.lower() in o["name"].lower():
+                    groups.setdefault(o["name"], []).append({**o, "device_id": d["id"], "device": d["name"], "pending": None})
     elif pending:
         for d in devices_view(user["acc"]):
             for u in d["facts"].get("upgradable") or []:

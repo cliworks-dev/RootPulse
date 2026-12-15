@@ -47,6 +47,9 @@ printf '%s\n' "$inst" | awk '/^Inst / && tolower($0) ~ /security/ {print $2}' | 
   [ "${PIPESTATUS[0]}" = 124 ] && break  # changelog server unreachable: don't wait 20 s per package
 done
 echo "==held=="; apt-mark showhold 2>/dev/null
+# installed versions no repository offers any more ("local"); without package lists every package would count
+ls /var/lib/apt/lists/*_Packages* >/dev/null 2>&1 && { echo "==obsolete=="
+  apt list --installed 2>/dev/null | awk -F'[/ ]' '/\[installed,local\]/ {print $1"\t"$3"\t"$4}'; }
 echo "==reboot=="; [ -f /var/run/reboot-required ] && echo yes || echo no
 echo "==reboot_pkgs=="; cat /var/run/reboot-required.pkgs 2>/dev/null
 echo "==needrestart=="; command -v needrestart >/dev/null && needrestart -b 2>/dev/null
@@ -57,6 +60,7 @@ echo "==rpm_updates=="; dnf -q check-update 2>/dev/null; echo "rc=$?"
 echo "==rpm_security=="; dnf -q updateinfo list --security 2>/dev/null
 echo "==rpm_cves=="; dnf -q updateinfo list --security --with-cve 2>/dev/null
 echo "==rpm_held=="; dnf -q versionlock list 2>/dev/null
+echo "==obsolete=="; dnf -q repoquery --extras --qf $'%{name}\t%{evr}\t%{arch}\n' 2>/dev/null | grep -v '^gpg-pubkey'
 echo "==rpm_reboot=="; dnf -q needs-restarting -r 2>/dev/null
 echo "==rpm_services=="; dnf -q needs-restarting -s 2>/dev/null
 fi
@@ -413,6 +417,9 @@ def parse(text: str) -> dict:
         "upgradable": upgradable or [],
         "updates": len(upgradable) if upgradable is not None else None,
         "security_updates": sum(u["security"] for u in upgradable) if upgradable is not None else None,
+        # installed packages (versions) no configured repository offers any more; None = not collected
+        "obsolete": [dict(zip(("name", "version", "arch"), l.split("\t"))) for l in sections["obsolete"]
+                     if l.count("\t") == 2] if "obsolete" in sections else None,
         "held": sections.get("held", []) + [l.split(":", 1)[1].strip() if l.startswith("Package name:") else _rpm_name(l)
                                             for l in sections.get("rpm_held", [])
                                             if not l.startswith(("!", "#")) and ("-" in l or l.startswith("Package name:"))],

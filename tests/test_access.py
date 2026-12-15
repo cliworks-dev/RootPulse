@@ -488,9 +488,16 @@ def test_open_vulns():
     admin_role = db.q1("SELECT id FROM roles WHERE builtin=1")[0]
     uid = db.x("INSERT INTO users(username, pw_hash, created) VALUES ('ov-admin', ?, 0)", crypto.hash_pw("ov-password"))
     db.x("INSERT INTO user_roles(user_id, role_id) VALUES (?,?)", uid, admin_role)
+    db.x("UPDATE devices SET facts_json=json_set(COALESCE(facts_json, '{}'), '$.obsolete', json(?)) WHERE id=?",
+         json.dumps([{"name": "iceweasel", "version": "24.8.1esr-1~deb7u1", "arch": "amd64"}]), did)
     with TestClient(main.app) as c:
         c.post("/login", data={"username": "ov-admin", "password": "ov-password"})
         page = c.get("/").text
+        assert "Veraltete Pakete" in page and "pending=obsolete" in page
+        obs = c.get("/packages?pending=obsolete").text
+        assert "iceweasel" in obs and "24.8.1esr-1~deb7u1" in obs and "veraltet" in obs
+        assert "iceweasel" not in c.get("/packages?pending=obsolete&q=zzz").text
+        assert "24.8.1esr-1~deb7u1" in c.get(f"/devices/{did}").text
         assert "noch ohne Update" in page and "CVE-2099-1000" in page and "CVE-2099-1003" not in page
         page = c.get("/packages?pending=open").text
         assert "CVE-2099-1000" in page and "CVE-2099-1003" not in page, "default: from HIGH up"

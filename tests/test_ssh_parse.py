@@ -46,7 +46,7 @@ def test_inventory_parse():
         "Inst libssl3 [3.0.11-1~deb12u1] (3.0.11-1~deb12u2 Debian-Security:12/stable-security [amd64])\r\n"
         "Inst tzdata [2024a-0+deb12u1] (2024b-0+deb12u1 Debian:12.7/stable [all])\r\n"
         "Inst newpkg (1.0-1 Debian:12/stable [amd64])\r\n"
-        "==held==\r\nnginx\r\n==reboot==\r\nyes\r\n==reboot_pkgs==\r\nlinux-image-6.1.0-21-amd64\r\nlibc6\r\nlibc6\r\n"
+        "==held==\r\nnginx\r\n==obsolete==\r\nlinux-image-5.10.0-9-amd64\t5.10.70-1\tamd64\r\nusage: junk\r\n==reboot==\r\nyes\r\n==reboot_pkgs==\r\nlinux-image-6.1.0-21-amd64\r\nlibc6\r\nlibc6\r\n"
         "==needrestart==\r\nNEEDRESTART-VER: 3.6\r\nNEEDRESTART-KCUR: 6.1.0-18-amd64\r\nNEEDRESTART-KEXP: 6.1.0-21-amd64\r\n"
         "NEEDRESTART-KSTA: 3\r\nNEEDRESTART-SVC: ssh.service\r\nNEEDRESTART-SVC: cron.service\r\n"
     )
@@ -61,6 +61,8 @@ def test_inventory_parse():
     assert f["upgradable"][0] == {"name": "libssl3", "from": "3.0.11-1~deb12u1", "to": "3.0.11-1~deb12u2",
                                   "source": "Debian-Security:12/stable-security", "security": True, "cves": []}
     assert f["upgradable"][2]["from"] is None and f["held"] == ["nginx"]
+    assert f["obsolete"] == [{"name": "linux-image-5.10.0-9-amd64", "version": "5.10.70-1", "arch": "amd64"}]
+    assert inventory.parse("==os==\nID=debian\n")["obsolete"] is None, "not collected"
     assert f["reboot_required"] and f["reboot_pkgs"] == ["libc6", "linux-image-6.1.0-21-amd64"]
     assert len(f["reboot_reasons"]) == 2  # flag file + kernel mismatch (needrestart kernel note is redundant then)
     assert "6.1.0-21-amd64" in f["reboot_reasons"][1]
