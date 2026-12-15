@@ -32,7 +32,8 @@ echo "==service_files=="; systemctl list-unit-files --type=service --no-legend -
 echo "==accounts=="
 """ + ACCOUNTS + r"""
 if command -v apt-get >/dev/null 2>&1; then
-echo "==installed=="; dpkg-query -W -f '${Package}\t${Version}\t${Architecture}\t${Installed-Size}\t${binary:Summary}\t${source:Package}\t${source:Version}\n' 2>/dev/null
+echo "==installed=="  # only really installed packages, not removed ones whose config files remain (rc)
+dpkg-query -W -f '${Status}\t${Package}\t${Version}\t${Architecture}\t${Installed-Size}\t${binary:Summary}\t${source:Package}\t${source:Version}\n' 2>/dev/null | awk -F'\t' '$1 ~ / installed$/' | cut -f2-
 inst=$(apt-get -s -o Debug::NoLocking=1 dist-upgrade 2>/dev/null | grep '^Inst ')
 echo "==upgradable=="; [ -n "$inst" ] && printf '%s\n' "$inst"
 echo "==cves=="
