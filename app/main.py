@@ -25,7 +25,8 @@ BASE = Path(__file__).parent
 templates = Jinja2Templates(directory=BASE / "templates")
 templates.env.globals.update(STATUS=jobs.STATUS, KINDS=jobs.KIND_LABELS, PARALLEL=jobs.PARALLEL,
                               PERMISSIONS=rbac.PERMISSIONS, PERMISSION_SECTIONS=rbac.PERMISSION_SECTIONS,
-                              CVSS=cvss.SCORES, CVSS_LABELS=cvss.LABELS, cvss_level=cvss.level)
+                              CVSS=cvss.SCORES, CVSS_LABELS=cvss.LABELS, cvss_level=cvss.level,
+                              cve_level=cvss.cve_level)
 
 
 def _bytes(n):
@@ -363,14 +364,16 @@ async def dashboard(request: Request, user=Depends(current_user)):
 
 
 def severe_cves(entries) -> dict:
-    """CVEs rated high or critical in (device id, update-like entry) pairs: NVD rating, else the distro's."""
+    """CVEs rated high or critical in (device id, update-like entry) pairs (cvss.cve_level: distro rating
+    before NVD); a CVE rated differently by two distros counts with its worst rating."""
     found: dict[str, dict] = {}
     for did, u in entries:
         for c in u.get("cves") or []:
-            score, sev = cvss.SCORES.get(c, (None, ""))
-            sev = sev or cvss.DISTRO.get(u.get("urgency", {}).get(c, u.get("severity")), "")
+            sev = cvss.cve_level(c, u)
             if sev in ("CRITICAL", "HIGH"):
-                v = found.setdefault(c, {"id": c, "score": score, "sev": sev, "devices": set(), "pkgs": set()})
+                v = found.setdefault(c, {"id": c, "score": cvss.SCORES.get(c, (None, ""))[0], "sev": sev,
+                                         "devices": set(), "pkgs": set()})
+                v["sev"] = min(v["sev"], sev, key=cvss.LEVELS.index)
                 v["devices"].add(did)
                 v["pkgs"].add(u["name"])
     rows = sorted(found.values(), key=lambda v: (cvss.LEVELS.index(v["sev"]), -(v["score"] or 0), v["id"]))

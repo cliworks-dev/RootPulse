@@ -378,6 +378,15 @@ def test_cvss_dashboard():
     assert cvss.level({"cves": ["CVE-2099-0002"], "severity": "Important"}) == "HIGH", "distro rating counts too"
     assert cvss.level({"cves": ["CVE-2099-0002", "CVE-2099-0001"]}) == "CRITICAL"
     assert cvss.level({"cves": ["CVE-2099-0009"]}) == ""
+    # the distro's rating wins over the NVD's; NVD only fills in where the distro gave none
+    assert cvss.level({"cves": ["CVE-2099-0001"], "severity": "Low"}) == "LOW"
+    assert cvss.level({"cves": ["CVE-2099-0001", "CVE-2099-0002"], "severity": "high",
+                       "urgency": {"CVE-2099-0001": "low", "CVE-2099-0002": ""}}) == "HIGH"
+    assert cvss.cve_level("CVE-2099-0002", {"urgency": {"CVE-2099-0002": ""}}) == "MEDIUM"
+    assert [r["id"] for r in main.severe_cves([(1, {"name": "a", "cves": ["CVE-2099-0001"], "urgency": {"CVE-2099-0001": "low"}}),
+                                               (2, {"name": "b", "cves": ["CVE-2099-0001"], "urgency": {"CVE-2099-0001": "high"}})])["rows"]] \
+        == ["CVE-2099-0001"], "worst distro rating across devices counts"
+    assert main.severe_cves([(1, {"name": "a", "cves": ["CVE-2099-0001"], "severity": "Moderate"})])["rows"] == []
 
     did = db.x("INSERT INTO devices(name, host, username, password_enc, root_username, root_password_enc, created, "
                "facts_json) VALUES ('cv-host', 'h', '', '', 'root', '', 0, ?)", json.dumps({"upgradable": [

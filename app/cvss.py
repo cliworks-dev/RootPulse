@@ -37,9 +37,15 @@ def parse(data: dict) -> tuple[float | None, str]:
     return None, ""
 
 
+def cve_level(c: str, u: dict) -> str:
+    """Severity of CVE `c` in update-like entry `u`: the distro's own rating first (per CVE for open
+    vulnerabilities, per advisory for pending updates), the NVD's only where the distro gave none."""
+    return DISTRO.get((u.get("urgency") or {}).get(c, u.get("severity")), "") or SCORES.get(c, (None, ""))[1]
+
+
 def level(u: dict) -> str:
-    """Worst severity of one pending update: the NVD scores of its CVEs, else the distro rating."""
-    sevs = [SCORES.get(c, (None, ""))[1] for c in u.get("cves", [])] + [DISTRO.get(u.get("severity"), "")]
+    """Worst severity of one update-like entry (see cve_level)."""
+    sevs = [cve_level(c, u) for c in u.get("cves", [])] + [DISTRO.get(u.get("severity"), "")]
     return min((s for s in sevs if s), key=LEVELS.index, default="")
 
 
