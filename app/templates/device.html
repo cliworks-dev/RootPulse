@@ -324,13 +324,18 @@
   </div>
   <div data-panel="vuln" hidden>
     {% if vulns %}
+    {% set vc = vuln_counts %}
+    <p class="flex flex-wrap items-center gap-2 border-b border-zinc-500/10 px-5 py-3 text-sm">
+      <span><span class="font-semibold tabular-nums">{{ vc.total }}</span> Lücke{{ "n" if vc.total != 1 }}{% if vc.severe %}, davon <span class="font-semibold tabular-nums text-rose-600 dark:text-rose-400">{{ vc.severe }}</span> Hoch/Kritisch{% endif %}</span>
+      {% if vc.kernel %}<span class="text-zinc-400">·</span><span>Kernel: <span class="font-semibold tabular-nums">{{ vc.kernel }}</span>{% if vc.kernel_severe %}, davon <span class="font-semibold tabular-nums text-rose-600 dark:text-rose-400">{{ vc.kernel_severe }}</span> Hoch/Kritisch{% endif %}</span>{% endif %}
+    </p>
     <div class="max-h-[32rem] overflow-auto">
       <table class="table">
         <thead class="sticky top-0 bg-white dark:bg-zinc-900"><tr><th>Quellpaket</th><th>Installiert</th><th>CVEs</th></tr></thead>
         <tbody>
           {% for u in vulns %}
           <tr data-row="{{ (u.name ~ ' ' ~ u.cves|join(' '))|lower }}">
-            <td class="font-medium">{{ u.name }}</td>
+            <td class="font-medium">{{ u.name }}{% if u.name in kernel %} <span class="chip chip-sky">Kernel</span>{% endif %}</td>
             <td class="font-mono text-xs text-zinc-500">{{ u["from"] }}</td>
             <td><div class="flex flex-wrap gap-1">{{ cves(u, 6) }}</div></td>
           </tr>

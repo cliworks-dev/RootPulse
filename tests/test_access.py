@@ -501,6 +501,17 @@ def test_open_vulns():
         assert "iceweasel" in obs and "24.8.1esr-1~deb7u1" in obs and "veraltet" in obs
         assert "iceweasel" not in c.get("/packages?pending=obsolete&q=zzz").text
         assert "24.8.1esr-1~deb7u1" in c.get(f"/devices/{did}").text
+        dev = c.get(f"/devices/{did}").text
+        assert "Kernel:" not in dev and ">2</span> Lücken" in dev
+        db.x("INSERT INTO device_packages(device_id, name, version, arch) VALUES (?, 'linux-image-amd64', '6.1.1', 'amd64')", did)
+        for cve, urg in (("CVE-2099-2000", "high"), ("CVE-2099-2001", "low")):
+            db.x("INSERT INTO device_vulns(device_id, package, version, source, cve, urgency) "
+                 "VALUES (?, 'linux-image-amd64', '6.1.1', 'linux', ?, ?)", did, cve, urg)
+        dev = c.get(f"/devices/{did}").text
+        assert ">4</span> Lücken" in dev and "Kernel: <span" in dev and ">2</span>, davon" in dev
+        assert 'chip chip-sky">Kernel<' in dev and "davon 1 im Kernel" in c.get("/").text
+        db.x("DELETE FROM device_vulns WHERE source='linux'")
+        db.x("DELETE FROM device_packages WHERE name='linux-image-amd64'")
         assert "noch ohne Update" in page and "CVE-2099-1000" in page and "CVE-2099-1003" not in page and "im Kernel" not in page
         page = c.get("/packages?pending=open").text
         assert "CVE-2099-1000" in page and "CVE-2099-1003" not in page, "default: from HIGH up"

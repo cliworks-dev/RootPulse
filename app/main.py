@@ -502,8 +502,13 @@ async def device_page(request: Request, did: int, user=Depends(current_user)):
     changes = db.q("SELECT * FROM package_changes WHERE device_id=? ORDER BY ts DESC, name LIMIT 500", did)
     vulns = sorted(secdata.open_vulns([did]).get(did, []),
                    key=lambda u: (cvss.LEVELS.index(cvss.level(u)) if cvss.level(u) else 9, u["name"]))
+    kernel = {u["name"] for u in vulns if KERNEL_RE.fullmatch(u["name"])}
+    severe = severe_cves((did, u) for u in vulns)
+    vuln_counts = {"total": len({c for u in vulns for c in u["cves"]}), "severe": len(severe["rows"]),
+                   "kernel": len({c for u in vulns if u["name"] in kernel for c in u["cves"]}),
+                   "kernel_severe": severe["kernel"]}
     return render(request, "device.html", user, d=devs[0], actions=actions, packages=packages, upgradable=upgradable,
-                  groups=[g[0] for g in groups], changes=changes, vulns=vulns,
+                  groups=[g[0] for g in groups], changes=changes, vulns=vulns, kernel=kernel, vuln_counts=vuln_counts,
                   vulns_supported=bool(secdata.feed_key(devs[0]["facts"])))
 
 
