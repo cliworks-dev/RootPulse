@@ -501,6 +501,7 @@ def test_open_vulns():
         assert "iceweasel" in obs and "24.8.1esr-1~deb7u1" in obs and "veraltet" in obs
         assert "iceweasel" not in c.get("/packages?pending=obsolete&q=zzz").text
         assert "24.8.1esr-1~deb7u1" in c.get(f"/devices/{did}").text
+        assert "1 veraltete(s) Paket(e)" in c.get("/devices").text
         dev = c.get(f"/devices/{did}").text
         assert "Kernel:" not in dev and ">2</span> Lücken" in dev
         db.x("INSERT INTO device_packages(device_id, name, version, arch) VALUES (?, 'linux-image-amd64', '6.1.1', 'amd64')", did)
