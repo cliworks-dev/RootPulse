@@ -364,6 +364,10 @@ async def dashboard(request: Request, user=Depends(current_user)):
                   warnings=warnings, **mass_ctx(devices))
 
 
+# kernel source packages: Debian/Ubuntu "linux" and Ubuntu's flavours (linux-azure, linux-hwe-6.8, …), RHEL "kernel"/"kernel-rt"
+KERNEL_RE = re.compile(r"(linux|kernel)(-(?!firmware$|atm$|base$|tools-common$)[\w.+-]+)?")
+
+
 def severe_cves(entries) -> dict:
     """CVEs rated high or critical in (device id, update-like entry) pairs (cvss.cve_level: distro rating
     before NVD); a CVE rated differently by two distros counts with its worst rating."""
@@ -378,7 +382,8 @@ def severe_cves(entries) -> dict:
                 v["devices"].add(did)
                 v["pkgs"].add(u["name"])
     rows = sorted(found.values(), key=lambda v: (cvss.LEVELS.index(v["sev"]), -(v["score"] or 0), v["id"]))
-    return {"rows": rows, "devices": len(set().union(*(v["devices"] for v in rows))) if rows else 0}
+    return {"rows": rows, "devices": len(set().union(*(v["devices"] for v in rows))) if rows else 0,
+            "kernel": sum(any(KERNEL_RE.fullmatch(p) for p in v["pkgs"]) for v in rows)}
 
 
 # ---------- devices ----------

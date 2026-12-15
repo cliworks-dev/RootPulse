@@ -33,7 +33,7 @@
 {% set open = mode == "open" %}
 <section class="card mt-6 overflow-hidden {{ 'border-amber-500/40' if open else 'border-rose-500/40' }}">
   <div class="card-head {{ 'bg-amber-500/5' if open else 'bg-rose-500/5' }}">
-    <h2 class="flex items-center gap-2 {{ 'text-amber-600 dark:text-amber-400' if open else 'text-rose-600 dark:text-rose-400' }}">{{ icon("shield") }} {{ vulns.rows|length }} Sicherheitslücke{{ "n" if vulns.rows|length != 1 }} mit Stufe Hoch oder Kritisch auf {{ vulns.devices }} Gerät{{ "en" if vulns.devices != 1 }}{{ " – noch ohne Update" if open }}</h2>
+    <h2 class="flex items-center gap-2 {{ 'text-amber-600 dark:text-amber-400' if open else 'text-rose-600 dark:text-rose-400' }}">{{ icon("shield") }} {{ vulns.rows|length }} Sicherheitslücke{{ "n" if vulns.rows|length != 1 }} mit Stufe Hoch oder Kritisch auf {{ vulns.devices }} Gerät{{ "en" if vulns.devices != 1 }}{{ " – noch ohne Update" if open }}{% if vulns.kernel %}<span class="font-normal" title="Lücken in den Kernel-Paketen (Quellpaket linux bzw. kernel)">, davon {{ vulns.kernel }} im Kernel</span>{% endif %}</h2>
     <a href="/packages?pending={{ mode }}" class="text-xs font-medium text-indigo-500 hover:underline">{{ "Alle Lücken ohne Update" if open else "Alle Sicherheits-Updates" }}</a>
   </div>
   <table class="table">

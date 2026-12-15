@@ -387,6 +387,9 @@ def test_cvss_dashboard():
                                                (2, {"name": "b", "cves": ["CVE-2099-0001"], "urgency": {"CVE-2099-0001": "high"}})])["rows"]] \
         == ["CVE-2099-0001"], "worst distro rating across devices counts"
     assert main.severe_cves([(1, {"name": "a", "cves": ["CVE-2099-0001"], "severity": "Moderate"})])["rows"] == []
+    k = lambda *names: main.severe_cves([(1, {"name": n, "cves": ["CVE-2099-0001"]}) for n in names])["kernel"]
+    assert k("linux") == k("kernel") == k("linux-azure") == k("linux-hwe-6.8") == k("openssl", "linux") == 1
+    assert k("linux-firmware") == k("linux-atm") == k("openssl") == k("kernelshark") == 0
 
     did = db.x("INSERT INTO devices(name, host, username, password_enc, root_username, root_password_enc, created, "
                "facts_json) VALUES ('cv-host', 'h', '', '', 'root', '', 0, ?)", json.dumps({"upgradable": [
@@ -498,7 +501,7 @@ def test_open_vulns():
         assert "iceweasel" in obs and "24.8.1esr-1~deb7u1" in obs and "veraltet" in obs
         assert "iceweasel" not in c.get("/packages?pending=obsolete&q=zzz").text
         assert "24.8.1esr-1~deb7u1" in c.get(f"/devices/{did}").text
-        assert "noch ohne Update" in page and "CVE-2099-1000" in page and "CVE-2099-1003" not in page
+        assert "noch ohne Update" in page and "CVE-2099-1000" in page and "CVE-2099-1003" not in page and "im Kernel" not in page
         page = c.get("/packages?pending=open").text
         assert "CVE-2099-1000" in page and "CVE-2099-1003" not in page, "default: from HIGH up"
         assert "CVE-2099-1003" in c.get("/packages?pending=open&level=").text
