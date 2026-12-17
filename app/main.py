@@ -572,6 +572,8 @@ def all_targets() -> dict:
     for g in db.q("SELECT id, name FROM device_groups ORDER BY name"):
         ids = members.get(g["id"], set())
         targets[f"group:{g['id']}"] = (f"Gruppe „{g['name']}“", lambda d, ids=ids: d["id"] in ids)
+    for d in db.q("SELECT id, name FROM devices ORDER BY name"):  # single device, used by schedules
+        targets[f"device:{d['id']}"] = (d["name"], lambda x, i=d["id"]: x["id"] == i)
     return targets
 
 
@@ -579,7 +581,7 @@ def mass_ctx(devices: list[dict]) -> dict:
     """Targets and device counts for the mass action dialog, over the devices the user can see."""
     targets = all_targets()
     counts = {key: sum(1 for d in devices if pred(d)) for key, (_, pred) in targets.items()}
-    targets = {k: v for k, v in targets.items() if not k.startswith("group:") or counts[k]}
+    targets = {k: v for k, v in targets.items() if not k.startswith("device:") and (not k.startswith("group:") or counts[k])}
     return {"targets": targets, "counts": counts}
 
 
@@ -772,11 +774,12 @@ async def schedules_page(request: Request, user=Depends(require("schedules.manag
     targets = all_targets()
     devices = devices_view(user["acc"])
     counts = {key: sum(1 for d in devices if pred(d)) for key, (_, pred) in targets.items()}
+    targets = {k: v for k, v in targets.items() if not k.startswith("device:") or counts[k]}
     owners = {u["id"]: u["username"] for u in db.q("SELECT id, username FROM users")}
     schedules = [{**dict(s), "when": scheduler.describe(s["cron"]), "form": scheduler.form_values(s["cron"]),
                   "kind_label": kind_label(s["kind"]),
                   "params": json.loads(s["command"] or "{}") if s["kind"].startswith("tpl:") else {},
-                  "owner": owners.get(s["owner_id"]), "target_label": targets.get(s["target"], ("(gelöschte Gruppe)",))[0]}
+                  "owner": owners.get(s["owner_id"]), "target_label": targets.get(s["target"], ("(gelöschtes Ziel)",))[0]}
                  for s in db.q("SELECT * FROM schedules ORDER BY enabled DESC, next_run")]
     return render(request, "schedules.html", user, schedules=schedules, targets=targets, counts=counts,
                   tz=str(scheduler.TZ))
@@ -785,7 +788,8 @@ async def schedules_page(request: Request, user=Depends(require("schedules.manag
 async def _schedule_form(request: Request):
     f = await request.form()
     return {"name": str(f.get("name", "")).strip(), "kind": str(f.get("kind", "")), "command": str(f.get("command", "")).strip(),
-            "target": str(f.get("target", "all")), "mode": str(f.get("mode", "daily")), "time": str(f.get("time", "")),
+            "target": f"device:{f.get('target_device', '')}" if f.get("target") == "device" else str(f.get("target", "all")),
+            "mode": str(f.get("mode", "daily")), "time": str(f.get("time", "")), "at": str(f.get("at", "")),
             "days": [int(d) for d in f.getlist("days") if str(d).isdigit()], "minute": int(f.get("minute") or 0),
             "cron": str(f.get("cron", "")), "params": form_params(f, str(f.get("kind", "")))}
 
@@ -798,7 +802,9 @@ def _save_schedule(user, sid, f):
         raise ValueError(f"Du darfst „{label}“ selbst nicht ausführen.")
     if f["target"] not in all_targets():
         raise ValueError("Unbekanntes Ziel.")
-    cron = scheduler.build(f["mode"], f["time"], f["days"], f["minute"], f["cron"])
+    if f["target"].startswith("device:") and not any(f"device:{d['id']}" == f["target"] for d in devices_view(user["acc"])):
+        raise ValueError("Bitte ein Gerät wählen.")
+    cron = scheduler.build(f["mode"], f["time"], f["days"], f["minute"], f["cron"], f["at"])
     command = f["command"] if f["kind"] in ("custom", "service", "account") else json.dumps(f["params"]) if f["params"] is not None else ""
     if sid is None:
         sid = db.x("INSERT INTO schedules(name, kind, command, target, cron, owner_id, created) VALUES (?,?,?,?,?,?,?)",

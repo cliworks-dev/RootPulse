@@ -119,7 +119,8 @@
   .mass-command { @apply hidden; }
   form:has([name="kind"][value="custom"]:checked) .mass-command { @apply block; }
   form:has([name="scope"][value="all"]:checked) .scope-groups { @apply hidden; }
-  .when-time, .when-days, .when-minute, .when-cron { @apply hidden; }
+  .when-at, .when-time, .when-days, .when-minute, .when-cron { @apply hidden; }
+  form:has([name="mode"][value="once"]:checked) .when-at,
   form:has([name="mode"][value="daily"]:checked) .when-time,
   form:has([name="mode"][value="weekly"]:checked) .when-time,
   form:has([name="mode"][value="weekly"]:checked) .when-days,

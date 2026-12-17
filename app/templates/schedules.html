@@ -17,8 +17,8 @@
   {{ action_fields(targets, counts, s.kind if s else "update", s.target if s else "all", s.command if s and s.kind == "custom" else "", allow_empty=True, params=s.params if s else {}) }}
   <div>
     <div class="label">Wann?</div>
-    <div class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-      {% for mode, label in [("daily", "Täglich"), ("weekly", "Wöchentlich"), ("hourly", "Stündlich"), ("cron", "Cron")] %}
+    <div class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
+      {% for mode, label in [("once", "Einmalig"), ("daily", "Täglich"), ("weekly", "Wöchentlich"), ("hourly", "Stündlich"), ("cron", "Cron")] %}
       <label class="choice justify-center"><input type="radio" name="mode" value="{{ mode }}" class="sr-only" {{ "checked" if fv.mode == mode }}><span class="text-sm font-medium">{{ label }}</span></label>
       {% endfor %}
     </div>
@@ -29,6 +29,7 @@
         {% endfor %}
       </div>
     </div>
+    <label class="when-at mt-3"><span class="label">Datum und Uhrzeit</span><input type="datetime-local" name="at" value="{{ fv.at }}" class="input mt-1.5 block w-60"></label>
     <label class="when-time mt-3"><span class="label">Uhrzeit</span><input type="time" name="time" value="{{ fv.time or '03:00' }}" class="input mt-1.5 block w-40"></label>
     <label class="when-minute mt-3"><span class="label">Zur Minute</span><input type="number" name="minute" min="0" max="59" value="{{ fv.minute or 0 }}" class="input mt-1.5 block w-40"></label>
     <label class="when-cron mt-3">
@@ -58,7 +59,7 @@
               · {% if s.owner %}als {{ s.owner }}{% else %}<span class="text-rose-500">ohne Besitzer</span>{% endif %}</div>
           </td>
           <td class="text-sm">{{ s.when }}</td>
-          <td class="text-zinc-500">{% if s.enabled %}{{ ts(s.next_run) }}{% else %}pausiert{% endif %}</td>
+          <td class="text-zinc-500">{% if s.enabled and not s.next_run and s.form.mode == "once" %}{{ "erledigt" if s.last_run else "verpasst" }}{% elif s.enabled %}{{ ts(s.next_run) }}{% else %}pausiert{% endif %}</td>
           <td class="max-w-xs text-xs text-zinc-500">
             {% if s.last_run %}
               {{ ts(s.last_run, "ago") }}

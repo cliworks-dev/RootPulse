@@ -192,6 +192,16 @@ def test_scheduler_cron():
     assert sch.describe("17 * * * *") == "stündlich zur Minute 17"
     assert sch.describe("0 3 * * 1-5") == "Cron: 0 3 * * 1-5"
     assert sch.form_values("0 22 * * 1,5") == {"mode": "weekly", "time": "22:00", "days": {1, 5}}
+    once = "@once 2026-12-24T18:30"
+    assert fmt(sch.next_run(once, base)) == "Thu 2026-12-24 18:30" and sch.next_run(once, at(2026, 12, 24, 18, 30)) is None
+    assert sch.describe(once) == "einmalig am 24.12.2026 um 18:30 Uhr" and sch.form_values(once)["at"] == "2026-12-24T18:30"
+    assert sch.build("once", "", [], 0, "", "2099-01-02T03:04") == "@once 2099-01-02T03:04"
+    for bad in ("", "2000-01-01T00:00"):
+        try:
+            sch.build("once", "", [], 0, "", bad)
+            raise AssertionError(bad)
+        except ValueError:
+            pass
 
 
 def test_package_search():
@@ -274,6 +284,19 @@ def test_templates_and_services():
             assert "Logs zeigen" in c.get("/schedules").text
             main.run_schedule(sched)
             assert started[-1][1:] == ("template", "# Vorlage: Logs zeigen\njournalctl -u cron -n 5")
+            # one-time reboot of a single device
+            assert "Einzelnes Gerät" in c.get("/schedules").text
+            c.post("/schedules", data={"name": "once-s", "kind": "reboot", "target": "device", "target_device": mine,
+                                       "mode": "once", "at": "2099-05-01T04:30"})
+            once = db.q1("SELECT * FROM schedules WHERE name='once-s'")
+            assert once["cron"] == "@once 2099-05-01T04:30" and once["target"] == f"device:{mine}" and once["next_run"]
+            started.clear()
+            main.run_schedule(once)
+            assert [s[:2] for s in started] == [(mine, "reboot")]
+            assert "einmalig am 01.05.2099 um 04:30 Uhr" in c.get("/schedules").text
+            c.post("/schedules", data={"name": "past-s", "kind": "reboot", "target": "all", "mode": "once", "at": "2000-01-01T00:00"})
+            assert not db.q1("SELECT 1 FROM schedules WHERE name='past-s'")
+            db.x("DELETE FROM schedules WHERE name='once-s'")
             started.clear()
             c.post("/logout")
             assert c.post("/login", data={"username": "tpl-op", "password": "tpl-password"}).url.path == "/"

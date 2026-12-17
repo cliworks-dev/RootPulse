@@ -159,7 +159,7 @@
 <div>
   <div class="label">Auf welchen Geräten?</div>
   <div class="mt-2 grid gap-2">
-    {% for key, t in targets.items() %}
+    {% for key, t in targets.items() if not key.startswith("device:") %}
     {% set off = not counts[key] and not allow_empty %}
     <label class="choice justify-between {{ 'opacity-50' if off }}">
       <span class="flex items-center gap-3">
@@ -168,6 +168,21 @@
       </span>
       <span class="tab-count" title="passende Geräte jetzt">{{ counts[key] }}</span>
     </label>
+    {% endfor %}
+    {% for key in targets if key.startswith("device:") %}
+    {% if loop.first %}
+    <label class="choice">
+      <span class="flex flex-1 items-center gap-3">
+        <input type="radio" name="target" value="device" class="check" {{ "checked" if target.startswith("device:") }}>
+        <span class="text-sm">Einzelnes Gerät</span>
+        <select name="target_device" class="input ml-auto w-auto py-1 text-sm">
+    {% endif %}
+          <option value="{{ key[7:] }}" {{ "selected" if key == target }}>{{ targets[key][0] }}</option>
+    {% if loop.last %}
+        </select>
+      </span>
+    </label>
+    {% endif %}
     {% endfor %}
   </div>
   <p class="mt-2 text-xs text-zinc-500">Geräte mit bereits laufender Aktion werden übersprungen. Es laufen höchstens {{ PARALLEL }} SSH-Sitzungen gleichzeitig, der Rest wartet in der Warteschlange.</p>

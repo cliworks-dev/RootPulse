@@ -14,6 +14,11 @@ from . import db
 TZ = ZoneInfo(os.environ.get("ROOTPULSE_TZ") or os.environ.get("TZ") or "Europe/Berlin")
 FIELDS = [(0, 59), (0, 23), (1, 31), (1, 12), (0, 7)]  # minute hour day-of-month month day-of-week (0/7 = Sunday)
 DAYS = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"]
+ONCE = "@once "  # one-time schedule: "@once YYYY-MM-DDTHH:MM" in TZ, stored in the cron column
+
+
+def _once(expr: str) -> datetime:
+    return datetime.strptime(expr[len(ONCE):], "%Y-%m-%dT%H:%M").replace(tzinfo=TZ)
 
 
 def _field(text: str, lo: int, hi: int) -> set[int]:
@@ -49,7 +54,10 @@ def parse(expr: str) -> tuple:
 
 
 def next_run(expr: str, after: float) -> float | None:
-    """Next matching minute strictly after `after` (epoch seconds), within ~4 years."""
+    """Next matching minute strictly after `after` (epoch seconds), within ~4 years. One-time: None once past."""
+    if expr.startswith(ONCE):
+        t = _once(expr).timestamp()
+        return t if t > after else None
     minutes, hours, mdays, months, wdays, mday_set, wday_set = parse(expr)
     t = datetime.fromtimestamp(after, TZ).replace(second=0, microsecond=0) + timedelta(minutes=1)
     end = t + timedelta(days=4 * 366)
@@ -67,8 +75,16 @@ def next_run(expr: str, after: float) -> float | None:
     return None
 
 
-def build(mode: str, time_of_day: str, weekdays: list[int], minute: int, cron: str) -> str:
-    """Cron expression from the schedule form."""
+def build(mode: str, time_of_day: str, weekdays: list[int], minute: int, cron: str, at: str = "") -> str:
+    """Cron expression (or "@once …") from the schedule form."""
+    if mode == "once":
+        try:
+            expr = ONCE + datetime.strptime(at[:16], "%Y-%m-%dT%H:%M").strftime("%Y-%m-%dT%H:%M")
+        except ValueError:
+            raise ValueError("Bitte Datum und Uhrzeit angeben.") from None
+        if _once(expr).timestamp() <= time.time():
+            raise ValueError("Der Zeitpunkt liegt in der Vergangenheit.")
+        return expr
     if mode == "cron":
         expr = " ".join(cron.split())
     elif mode == "hourly":
@@ -89,6 +105,8 @@ def build(mode: str, time_of_day: str, weekdays: list[int], minute: int, cron: s
 
 
 def describe(expr: str) -> str:
+    if expr.startswith(ONCE):
+        return f"einmalig am {_once(expr):%d.%m.%Y um %H:%M} Uhr"
     p = expr.split()
     simple = len(p) == 5 and p[0].isdigit() and p[2] == p[3] == "*"
     if simple and p[1] == "*" and p[4] == "*":
@@ -107,6 +125,8 @@ def describe(expr: str) -> str:
 
 def form_values(expr: str) -> dict:
     """Pre-fill the form from a stored expression."""
+    if expr.startswith(ONCE):
+        return {"mode": "once", "at": expr[len(ONCE):]}
     p = expr.split()
     d = describe(expr)
     if d.startswith("stündlich"):
