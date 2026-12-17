@@ -357,11 +357,9 @@ async def dashboard(request: Request, user=Depends(current_user)):
                  or d["facts"].get("updates") or d["facts"].get("reboot_required")]
     cond, args = acc.sql_filter("device.view")
     recent = db.q(f"SELECT * FROM actions WHERE {cond} ORDER BY id DESC LIMIT 8", *args)
-    open_vulns = secdata.open_vulns([d["id"] for d in devices])
-    warnings = [(severe_cves((d["id"], u) for d in devices for u in d["facts"].get("upgradable") or []), "security"),
-                (severe_cves((did, u) for did, us in open_vulns.items() for u in us), "open")]
+    vulns = severe_cves((d["id"], u) for d in devices for u in d["facts"].get("upgradable") or [])
     return render(request, "dashboard.html", user, stats=stats, attention=attention, recent=recent,
-                  warnings=warnings, **mass_ctx(devices))
+                  vulns=vulns, **mass_ctx(devices))
 
 
 # kernel source packages: Debian/Ubuntu "linux" and Ubuntu's flavours (linux-azure, linux-hwe-6.8, …), RHEL "kernel"/"kernel-rt"
