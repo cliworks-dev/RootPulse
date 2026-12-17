@@ -285,7 +285,7 @@ def test_templates_and_services():
             main.run_schedule(sched)
             assert started[-1][1:] == ("template", "# Vorlage: Logs zeigen\njournalctl -u cron -n 5")
             # one-time reboot of a single device
-            assert "Einzelnes Gerät" in c.get("/schedules").text
+            assert "Einzelnes Gerät" in c.get("/schedules").text and "Neustart planen" in c.get(f"/devices/{mine}").text
             c.post("/schedules", data={"name": "once-s", "kind": "reboot", "target": "device", "target_device": mine,
                                        "mode": "once", "at": "2099-05-01T04:30"})
             once = db.q1("SELECT * FROM schedules WHERE name='once-s'")

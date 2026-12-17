@@ -62,6 +62,22 @@
   </button>
   {% endif %}
 </form>
+{% if has("schedules.manage") and can("action.reboot", d.id) %}
+<div class="mt-2 text-right"><button type="button" class="text-xs font-medium text-indigo-500 hover:underline" data-open="reboot-plan">{{ icon("clock", "size-3.5 inline") }} Neustart planen …</button></div>
+{% call modal("reboot-plan", "Neustart von " ~ d.name ~ " planen") %}
+<form method="post" action="/schedules" class="space-y-5">
+  <input type="hidden" name="kind" value="reboot"><input type="hidden" name="target" value="device">
+  <input type="hidden" name="target_device" value="{{ d.id }}"><input type="hidden" name="mode" value="once">
+  <input type="hidden" name="name" value="Neustart {{ d.name }}">
+  <label class="block"><span class="label">Datum und Uhrzeit ({{ TZ }})</span><input type="datetime-local" name="at" required class="input mt-1.5 block w-60"></label>
+  <p class="text-xs text-zinc-500">Einmaliger Zeitplan mit deinen Rechten, zu finden unter Zeitpläne. Läuft RootPulse zu dem Zeitpunkt nicht, entfällt der Neustart.</p>
+  <div class="flex justify-end gap-2">
+    <button type="button" class="btn btn-ghost" data-close>Abbrechen</button>
+    <button class="btn btn-primary">{{ icon("power") }} Planen</button>
+  </div>
+</form>
+{% endcall %}
+{% endif %}
 {% if tns.any %}
 {% call modal("tpl-run", "Vorlage auf " ~ d.name ~ " ausführen") %}
   <form method="post" action="/actions">

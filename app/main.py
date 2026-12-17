@@ -26,7 +26,7 @@ templates = Jinja2Templates(directory=BASE / "templates")
 templates.env.globals.update(STATUS=jobs.STATUS, KINDS=jobs.KIND_LABELS, PARALLEL=jobs.PARALLEL,
                               PERMISSIONS=rbac.PERMISSIONS, PERMISSION_SECTIONS=rbac.PERMISSION_SECTIONS,
                               CVSS=cvss.SCORES, CVSS_LABELS=cvss.LABELS, cvss_level=cvss.level,
-                              cve_level=cvss.cve_level)
+                              cve_level=cvss.cve_level, TZ=str(scheduler.TZ))
 
 
 def _bytes(n):
