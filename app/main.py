@@ -402,9 +402,11 @@ def _device_fields(name, host, port, username, root_username, use_sudo, password
 
 
 @app.get("/devices")
-async def devices_page(request: Request, user=Depends(current_user)):
+async def devices_page(request: Request, filter: str = "", user=Depends(current_user)):
     devices = devices_view(user["acc"])
-    return render(request, "devices.html", user, devices=devices, **mass_ctx(devices))
+    label, pred = TARGETS.get(filter, (None, None))
+    shown = [d for d in devices if pred(d)] if pred else devices
+    return render(request, "devices.html", user, devices=shown, filter_label=label, **mass_ctx(devices))
 
 
 @app.post("/devices")

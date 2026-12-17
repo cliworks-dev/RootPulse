@@ -5,7 +5,7 @@
 <div class="flex flex-wrap items-end justify-between gap-4">
   <div>
     <h1 class="page-title">Geräte</h1>
-    <p class="page-sub">{{ devices|length }} Gerät(e) · alle Befehle laufen per SSH als root.</p>
+    <p class="page-sub">{{ devices|length }} Gerät(e){% if filter_label %} · Filter: {{ filter_label }} · <a href="/devices" class="text-indigo-500 hover:underline">alle anzeigen</a>{% else %} · alle Befehle laufen per SSH als root.{% endif %}</p>
   </div>
   <div class="flex flex-wrap gap-2">
     {% set any_action = has("action.inventory") or has("action.update") or has("action.upgrade") or has("action.reboot") or has("action.custom") %}
@@ -87,8 +87,9 @@
   {% else %}
   <div class="card empty py-16">
     <span class="grid size-12 place-items-center rounded-2xl bg-indigo-500/10 text-indigo-500">{{ icon("server", "size-6") }}</span>
-    <p class="font-medium text-zinc-700 dark:text-zinc-200">Noch keine Geräte</p>
-    {% if has("device.create") %}
+    <p class="font-medium text-zinc-700 dark:text-zinc-200">{{ "Keine passenden Geräte" if filter_label else "Noch keine Geräte" }}</p>
+    {% if filter_label %}<p>Kein Gerät erfüllt „{{ filter_label }}“.</p>
+    {% elif has("device.create") %}
     <p>Füge dein erstes Linux-Gerät hinzu – die Verbindung wird sofort getestet.</p>
     <button type="button" class="btn btn-primary mt-2" data-open="device-new">{{ icon("plus") }} Gerät hinzufügen</button>
     {% else %}<p>Dir sind noch keine Geräte freigegeben.</p>{% endif %}

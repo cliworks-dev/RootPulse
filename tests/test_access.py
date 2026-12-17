@@ -502,6 +502,10 @@ def test_open_vulns():
         assert "iceweasel" not in c.get("/packages?pending=obsolete&q=zzz").text
         assert "24.8.1esr-1~deb7u1" in c.get(f"/devices/{did}").text
         assert "1 veraltete(s) Paket(e)" in c.get("/devices").text
+        assert "/devices?filter=reboot" in page and "Keine passenden Geräte" in c.get("/devices?filter=reboot").text
+        db.x("UPDATE devices SET facts_json=json_set(facts_json, '$.reboot_required', json('true')) WHERE id=?", did)
+        assert "1 veraltete(s) Paket(e)" in c.get("/devices?filter=reboot").text
+        db.x("UPDATE devices SET facts_json=json_remove(facts_json, '$.reboot_required') WHERE id=?", did)
         dev = c.get(f"/devices/{did}").text
         assert "Kernel:" not in dev and ">2</span> Lücken" in dev
         db.x("INSERT INTO device_packages(device_id, name, version, arch) VALUES (?, 'linux-image-amd64', '6.1.1', 'amd64')", did)
